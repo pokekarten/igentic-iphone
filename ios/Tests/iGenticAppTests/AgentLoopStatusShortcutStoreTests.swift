@@ -511,6 +511,39 @@ final class AgentLoopStatusShortcutStoreTests: XCTestCase {
         }
     }
 
+    func testClockRollbackWithinTTLNeverReturnsObservation() async throws {
+        try await MainActor.run {
+            for finishAfterRead in [false, true] {
+                let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                defer { try? FileManager.default.removeItem(at: dir) }
+                let start = Date(timeIntervalSince1970: 1_800_000_000)
+                var clock = start
+                let file = dir.appendingPathComponent("journal.json")
+                let store = AgentLoopStatusShortcutStore(fileURL: file, clock: { clock })
+                let id = try XCTUnwrap(jsonDictionary(store.begin())["taskId"] as? String)
+                clock = start.addingTimeInterval(30)
+                var reads = 0
+                XCTAssertThrowsError(try store.advance(taskID: id,
+                    modelReply: #"{"action":"status.read"}"#, finishAfterRead: finishAfterRead,
+                    statusReader: {
+                        reads += 1
+                        clock = start.addingTimeInterval(29)
+                        return demoShortcutsStatus()
+                    })) {
+                    XCTAssertEqual($0 as? AgentLoopStatusShortcutError, .expired)
+                }
+                let reopened = AgentLoopStatusShortcutStore(fileURL: file, clock: { clock })
+                XCTAssertEqual(try reopened.stageForOwner(), .readAttempted)
+                XCTAssertThrowsError(try reopened.advance(taskID: id,
+                    modelReply: #"{"action":"status.read"}"#,
+                    statusReader: { reads += 1; return demoShortcutsStatus() })) {
+                    XCTAssertEqual($0 as? AgentLoopStatusShortcutError, .uncertainRead)
+                }
+                XCTAssertEqual(reads, 1)
+            }
+        }
+    }
+
     func testExpiredUncertainReadMustNotBeRelabelledAsNeverRun() async throws {
         try await MainActor.run {
             let dir = FileManager.default.temporaryDirectory

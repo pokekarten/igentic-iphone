@@ -230,7 +230,7 @@ public final class AgentLoopStatusShortcutStore {
                 // persisted attempt uncertain: do not export stale status,
                 // mark it successful, or allow a speculative second read.
                 let ageAfterRead = clock().timeIntervalSince(state.createdAt)
-                guard ageAfterRead >= 0, ageAfterRead < Self.ttl else {
+                guard ageAfterRead >= age, ageAfterRead < Self.ttl else {
                     throw AgentLoopStatusShortcutError.expired
                 }
                 state.stage = finishAfterRead ? .finished : .awaitingFinish
