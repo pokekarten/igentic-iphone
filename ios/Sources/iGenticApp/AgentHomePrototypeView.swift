@@ -295,6 +295,10 @@ public struct AgentHomePrototypeView: View {
                     NavigationLink("Dokumenten-Agent") { AgentLoopDocumentView() }
                     #endif
                     NavigationLink("Offline-Werkzeuge") { OfflineToolsView() }
+                    #if canImport(UniformTypeIdentifiers)
+                    NavigationLink("Lokale Modelle") { LocalModelCenterView() }
+                        .accessibilityIdentifier("igentic-agent-model-center")
+                    #endif
                     #if canImport(EventKit)
                     NavigationLink("Erinnerungsentwurf") { CreateReminderTaskView() }
                     #endif
