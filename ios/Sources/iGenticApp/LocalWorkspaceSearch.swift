@@ -4,6 +4,7 @@ import Foundation
 /// automatic indexing. The UI supplies the existing workspace store only.
 enum LocalWorkspaceSearch {
     enum Failure: Error, Equatable { case invalidQuery, invalidScope, unavailableNote }
+    enum Mode: String, CaseIterable, Sendable { case literal, allTerms }
     struct Hit: Equatable, Sendable {
         let name: String
         let matchingLines: Int
@@ -12,14 +13,15 @@ enum LocalWorkspaceSearch {
     static let maximumNotes = 64
     static let maximumQueryBytes = 128
     static let maximumNoteBytes = 8192
+    static let maximumTerms = 8
 
     /// The production path uses only app-owned, bounded workspace reads.
-    static func search(query: String, store: LocalWorkspaceStore) throws -> [Hit] {
-        try search(query: query, list: { try store.searchNames() },
+    static func search(query: String, mode: Mode = .literal, store: LocalWorkspaceStore) throws -> [Hit] {
+        try search(query: query, mode: mode, list: { try store.searchNames() },
                    read: { try store.read(name: $0) })
     }
 
-    static func search(query: String, list: () throws -> [String],
+    static func search(query: String, mode: Mode = .literal, list: () throws -> [String],
                        read: (String) throws -> String?) throws -> [Hit] {
         guard query.utf8.count <= maximumQueryBytes,
               query.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else {
@@ -27,6 +29,10 @@ enum LocalWorkspaceSearch {
         }
         let phrase = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !phrase.isEmpty else { throw Failure.invalidQuery }
+        let terms = mode == .allTerms ? tokens(phrase) : []
+        if mode == .allTerms && (terms.isEmpty || terms.count > maximumTerms) {
+            throw Failure.invalidQuery
+        }
         let names = try list()
         guard names.count <= maximumNotes, Set(names).count == names.count,
               names.allSatisfy(validName) else { throw Failure.invalidScope }
@@ -36,12 +42,31 @@ enum LocalWorkspaceSearch {
             guard let text = try read(name), text.utf8.count <= maximumNoteBytes else {
                 throw Failure.unavailableNote
             }
-            let count = text.split(whereSeparator: \.isNewline).reduce(0) { total, line in
-                total + (String(line).range(of: phrase, options: [.caseInsensitive], locale: locale) == nil ? 0 : 1)
+            let lines = text.split(whereSeparator: \.isNewline)
+            if mode == .literal {
+                let count = lines.reduce(0) { total, line in
+                    total + (String(line).range(of: phrase, options: [.caseInsensitive], locale: locale) == nil ? 0 : 1)
+                }
+                if count > 0 { hits.append(.init(name: name, matchingLines: count)) }
+            } else {
+                var found = Set<String>()
+                var count = 0
+                for line in lines {
+                    let matched = tokens(String(line)).intersection(terms)
+                    if !matched.isEmpty { count += 1; found.formUnion(matched) }
+                }
+                if found == terms { hits.append(.init(name: name, matchingLines: count)) }
             }
-            if count > 0 { hits.append(.init(name: name, matchingLines: count)) }
         }
-        return hits
+        return mode == .literal ? hits : hits.sorted {
+            $0.matchingLines == $1.matchingLines ? $0.name < $1.name : $0.matchingLines > $1.matchingLines
+        }
+    }
+
+    private static func tokens(_ text: String) -> Set<String> {
+        let folded = text.precomposedStringWithCanonicalMapping.folding(options: [.caseInsensitive],
+                                                                        locale: Locale(identifier: "en_US_POSIX"))
+        return Set(folded.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty })
     }
 
     private static func validName(_ name: String) -> Bool {

@@ -112,3 +112,39 @@ extension LocalWorkspaceSearchTests {
         }
     }
 }
+
+
+extension LocalWorkspaceSearchTests {
+    func testAllTermsAcrossLinesAndDeterministicRanking() throws {
+        let notes = ["a": "Raum Zeder", "b": "Zeder\nRaum\nZEDER", "c": "Raum", "d": "Raum Zedern", "e": "Zeder Raum"]
+        let hits = try LocalWorkspaceSearch.search(query: "Zeder RAUM Zeder", mode: .allTerms,
+            list: { ["e", "d", "c", "b", "a"] }, read: { notes[$0] })
+        XCTAssertEqual(hits, [.init(name: "b", matchingLines: 3), .init(name: "a", matchingLines: 1), .init(name: "e", matchingLines: 1)])
+        XCTAssertEqual(try LocalWorkspaceSearch.search(query: "Zeder Raum", list: { ["a", "b", "e"] }, read: { notes[$0] }),
+                       [.init(name: "e", matchingLines: 1)])
+    }
+
+    func testAllTermsUnicodeAndInvalidQueries() throws {
+        XCTAssertEqual(try LocalWorkspaceSearch.search(query: "MÜNCHEN, 2026", mode: .allTerms,
+            list: { ["a", "b"] }, read: { $0 == "a" ? "Mu\u{308}nchen\n2026" : "München 20260" }),
+            [.init(name: "a", matchingLines: 2)])
+        for query in [".*", "a b c d e f g h i"] {
+            XCTAssertThrowsError(try LocalWorkspaceSearch.search(query: query, mode: .allTerms,
+                list: { XCTFail("invalid query must not list"); return [] }, read: { _ in nil })) {
+                XCTAssertEqual($0 as? LocalWorkspaceSearch.Failure, .invalidQuery)
+            }
+        }
+    }
+
+    func testAllTermsRealStoreReadOnlyAndFailClosed() throws {
+        try withWorkspace { store, dir in
+            try store.apply(try store.preview(name: "a", text: "Project Cedar\nBudget 42"), confirmedByOwner: true)
+            let before = try Data(contentsOf: dir.appendingPathComponent("a.txt"))
+            XCTAssertEqual(try LocalWorkspaceSearch.search(query: "cedar budget", mode: .allTerms, store: store),
+                           [.init(name: "a", matchingLines: 2)])
+            XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent("a.txt")), before)
+            try Data(repeating: 65, count: 8193).write(to: dir.appendingPathComponent("b.txt"))
+            XCTAssertThrowsError(try LocalWorkspaceSearch.search(query: "cedar budget", mode: .allTerms, store: store))
+        }
+    }
+}

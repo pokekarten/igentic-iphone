@@ -9,6 +9,7 @@ public struct LocalWorkspaceView: View {
     @State private var preview: LocalWorkspacePreview?
     @State private var feedback = "Keine Änderung ausgeführt."
     @State private var query = ""
+    @State private var searchMode: LocalWorkspaceSearch.Mode = .literal
     @State private var searchHits: [LocalWorkspaceSearch.Hit]?
     @State private var searchStatus: String?
 
@@ -19,13 +20,18 @@ public struct LocalWorkspaceView: View {
             Section("Lokales Wissen durchsuchen") {
                 TextField("Suchphrase", text: $query)
                     .accessibilityIdentifier("igentic-workspace-search-query")
+                Picker("Suchmodus", selection: $searchMode) {
+                    Text("Genaue Phrase").tag(LocalWorkspaceSearch.Mode.literal)
+                    Text("Alle Wörter").tag(LocalWorkspaceSearch.Mode.allTerms)
+                }
+                .accessibilityIdentifier("igentic-workspace-search-mode")
                 Button("Eigene Notizen durchsuchen") {
                     searchHits = nil
                     do {
-                        searchHits = try LocalWorkspaceSearch.search(query: query, store: store)
+                        searchHits = try LocalWorkspaceSearch.search(query: query, mode: searchMode, store: store)
                         searchStatus = "Lokale Suche abgeschlossen."
                     } catch {
-                        searchStatus = "Suche nicht abgeschlossen. Prüfe Suchphrase (1–128 UTF-8-Bytes) und Notizen (höchstens 64, insgesamt 128 Verzeichniseinträge)."
+                        searchStatus = "Suche nicht abgeschlossen. Prüfe Suchtext (1–128 UTF-8-Bytes, höchstens acht verschiedene Wörter im Wortmodus) und Notizen (höchstens 64, insgesamt 128 Verzeichniseinträge)."
                     }
                 }
                 .accessibilityIdentifier("igentic-workspace-search-start")
@@ -39,7 +45,7 @@ public struct LocalWorkspaceView: View {
                         }
                     }
                 }
-                Text("Nur bereits gespeicherte iGentic-Notizen. Treffer zeigen Dateinamen und Zeilenzahl; lade die gewünschte Notiz unten ausdrücklich. Keine KI, keine Cloud, kein automatisches Indexieren.")
+                Text("Nur bereits gespeicherte iGentic-Notizen. Im Wortmodus müssen alle Suchwörter in derselben Notiz vorkommen; die Treffer werden nach Anzahl passender Zeilen sortiert. Treffer zeigen Dateinamen und Zeilenzahl; lade die gewünschte Notiz unten ausdrücklich. Keine KI, keine Cloud, kein automatisches Indexieren.")
                     .font(.footnote)
             }
             Section("Eigene Notiz") {
@@ -95,6 +101,7 @@ public struct LocalWorkspaceView: View {
             }
         }
         .navigationTitle("Lokaler Arbeitsbereich")
+        .onChange(of: searchMode) { _, _ in searchHits = nil; searchStatus = nil }
         .onChange(of: query) { _, _ in searchHits = nil; searchStatus = nil }
         .onChange(of: name) { _, _ in preview = nil }
         .onChange(of: draft) { _, _ in preview = nil }
