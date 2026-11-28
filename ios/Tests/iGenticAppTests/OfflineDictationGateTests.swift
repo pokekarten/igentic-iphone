@@ -9,6 +9,34 @@ final class OfflineDictationGateTests: XCTestCase {
         ))
     }
 
+    func testAudioCleanupNeverMutatesReplacedConfiguration() {
+        for active in [false, true] {
+            for category in [false, true] {
+                for mode in [false, true] {
+                    for options in [false, true] {
+                        let expected: OfflineAudioCleanupDecision = category && mode && options
+                            ? (active ? .deactivateAndRestore : .restoreOnly) : .ownershipUncertain
+                        XCTAssertEqual(OfflineDictationGate.audioCleanup(
+                            hasCaptureConfiguration: true, activated: active,
+                            categoryMatches: category, modeMatches: mode, optionsMatch: options
+                        ), expected)
+                    }
+                }
+            }
+        }
+    }
+
+    func testAudioCleanupWithoutCaptureConfigurationFailsClosed() {
+        XCTAssertEqual(OfflineDictationGate.audioCleanup(
+            hasCaptureConfiguration: false, activated: false,
+            categoryMatches: true, modeMatches: true, optionsMatch: true
+        ), .none)
+        XCTAssertEqual(OfflineDictationGate.audioCleanup(
+            hasCaptureConfiguration: false, activated: true,
+            categoryMatches: true, modeMatches: true, optionsMatch: true
+        ), .ownershipUncertain)
+    }
+
     func testEveryOwnedOrPendingCaptureCanBeStopped() {
         let ownedStates: [[Bool]] = [
             [true, false, false, false, false, false],

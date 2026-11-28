@@ -8,7 +8,32 @@ public enum OfflineDictationGateDecision: String, Equatable, Sendable {
     case microphonePermissionDenied
 }
 
+public enum OfflineAudioCleanupDecision: Equatable, Sendable {
+    case none
+    case ownershipUncertain
+    case restoreOnly
+    case deactivateAndRestore
+}
+
 public enum OfflineDictationGate {
+    /// A remembered activation is not enough to mutate the process-wide session.
+    /// The complete observed capture configuration must still match.
+    public static func audioCleanup(
+        hasCaptureConfiguration: Bool,
+        activated: Bool,
+        categoryMatches: Bool,
+        modeMatches: Bool,
+        optionsMatch: Bool
+    ) -> OfflineAudioCleanupDecision {
+        guard hasCaptureConfiguration else {
+            return activated ? .ownershipUncertain : .none
+        }
+        guard categoryMatches, modeMatches, optionsMatch else {
+            return .ownershipUncertain
+        }
+        return activated ? .deactivateAndRestore : .restoreOnly
+    }
+
     /// Avoid mutating the shared AVAudioSession when this dictation view has
     /// never owned a microphone session. A pending permission request must
     /// still be cancellable without activating an unrelated audio session.
