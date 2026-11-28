@@ -96,3 +96,8 @@ Der MLX Preview Build kompilierte den MLX Stack lokal und benötigte mehrere Min
 **Grenzen und Nacharbeit:** Der Qwen-Import in die MLX-Preview erfordert einen unterstützten Importpfad und eine bestätigte Gerätespeicherreserve von mindestens 418492482 Bytes; beides wurde in diesem Lauf nicht nachgewiesen. Foundation Models wurden einmal mit der nativen Diagnose erfolgreich ausgeführt; deutsche/englische Vergleichsfälle, Klassifikation, Dokumentenauswahl, Abbruch sowie numerische Laufzeit- und Speicherwerte sind weiterhin nicht getestet. Kein physischer Siri-/Kurzbefehls-Start, ChatGPT-Account-Aufruf oder konversationsgebundener Ergebnisrückweg wurde in diesem Lauf ausgeführt. Das Offline-Testlabor deckt seine sechs eingebauten Selbsttests ab, nicht alle nativen App-Funktionen.
 
 **Sicherheits- und Datenschutzgrenzen:** ausschließlich synthetische Selbsttests; keine privaten Inhalte, Rohjournale, Lauf-IDs, Gerätekennungen oder Screenshots in diesen Bericht übernommen. Keine WLAN-/Systemeinstellung geändert, keine App gelöscht, keine kostenpflichtige API und kein Modelldownload verwendet.
+
+
+### MLX-Preview Qwen-Gate – physischer Folgetest
+
+Nach dem obigen Bericht wurde die MLX-Preview erneut sichtbar über Xcode Device Hub bedient. „Installiertes Artefakt erneut prüfen“ zeigte auf dem physischen Gerät „Kein Modell im App-Speicher vorhanden.“ Der Qwen-Diagnoseknopf wurde einmal ausgelöst; die App meldete „Lokale Diagnose nicht bestätigt. Prüfe Modell, Ressourcen und Auftragsstatus.“ Es startete keine Inferenz und kein Download. Dieser kontrollierte Block ist ein **PASS für das fehlendes-Modell-Sicherheitsverhalten**, kein Nachweis einer Qwen-Installation oder -Inferenz. App-Daten, Bundle-Trennung und Modell-Lab blieben erhalten.
