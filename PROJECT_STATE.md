@@ -1,6 +1,43 @@
 # Project State
 
-Last updated: 2026-08-29
+Last updated: 2026-11-28 (consolidation audit)
+
+## Consolidation checkpoint — 2026-11-28
+
+This update is on the integration track, not a statement that all development
+has already merged to main. At the audit start, main was
+`0ec6d2028711572b3da828194471a788790b61d8` (348 files, Swift tools 6.0,
+iOS 17 baseline). The consolidated iOS 27 track is PR #436, including research
+PR #379 and optional lab PR #454; #433 adds offline dictation and notes.
+Live GitHub remains authoritative for subsequent heads, checks and PR state.
+
+The source-only main snapshot passed repository structure and preflight, 345
+Linux Swift tests and 162 Python tests (scripts, tests, autonomy). The combined
+local review used the supplied integration, #433 and #454 archives, with the
+macOS-compatible UTF-8 fix and audited current-tree acceptance changes. It
+passed 583 Linux Swift tests, 256 script-root Python tests (including five new
+regressions), structure, iOS 27 baseline and the no-inference acceptance runner.
+Prior combined plugin validation passed 235 Node tests with a macOS-only skip
+and a sandbox-blocked browser test; GitHub passed the browser test. The locked
+npm cache, Actionlint and ShellCheck were transported and verified offline in
+GitHub run 46148347188. These are local/simulator/host evidence, not proof of a
+live Siri, Shortcut, ChatGPT Site or physical iPhone round trip.
+
+The native optional MLX package compiled without disabling macro validation in
+run 46147345051. The earlier consolidated iOS simulator acceptance passed in
+run 46146497727. Neither proves physical resource measurements or current-head
+native acceptance after subsequent changes. Check fresh CI before merge.
+
+Remaining boundaries: #286 requires repository owner settings; #287 follows
+that enforcement. Physical device and authenticated handoff acceptance are
+tracked by #418. Research evidence for gated models and optional host workers
+remains separate from shipping functionality. No model weights, secrets or
+private device content are needed for the portable audit.
+
+## Historical foundation (2026-08-29)
+
+The following foundation/status sections describe the earlier main baseline;
+read the consolidation checkpoint and live GitHub first for present work.
 
 ## Current status
 
