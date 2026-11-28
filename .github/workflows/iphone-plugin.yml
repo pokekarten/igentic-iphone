@@ -26,7 +26,26 @@ jobs:
           git checkout --detach FETCH_HEAD
       - name: Install locked development dependencies without lifecycle scripts
         working-directory: plugins/iphone-connect
-        run: npm ci --ignore-scripts --no-audit --no-fund
+        run: npm ci --ignore-scripts --no-audit --no-fund --cache "$RUNNER_TEMP/igentic-npm-cache"
+      - name: Export and verify lockfile-bound offline npm cache
+        working-directory: plugins/iphone-connect
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/igentic-npm-offline"
+          restored="$RUNNER_TEMP/igentic-npm-restored"
+          mkdir -p "$out" "$restored"
+          sha256sum package-lock.json > "$out/package-lock.sha256"
+          printf 'source=%s\nnode=%s\nnpm=%s\nplatform=%s\n' \
+            "$GITHUB_SHA" "$(node --version)" "$(npm --version)" \
+            "$(node -p 'process.platform + "-" + process.arch')" > "$out/environment.txt"
+          # Only the fresh content-addressed package cache; never npm config or logs.
+          tar -C "$RUNNER_TEMP/igentic-npm-cache" -czf "$out/npm-cache.tar.gz" _cacache
+          (cd "$out" && sha256sum npm-cache.tar.gz > npm-cache.tar.gz.sha256)
+          tar -C "$restored" -xzf "$out/npm-cache.tar.gz"
+          sha256sum -c "$out/package-lock.sha256"
+          # npm ci removes the previous node_modules and must succeed without downloads.
+          npm ci --offline --ignore-scripts --no-audit --no-fund --cache "$restored"
       - name: Rebuild UI and test protocol, faults and browser interactions
         working-directory: plugins/iphone-connect
         run: |
@@ -35,3 +54,11 @@ jobs:
           git diff --exit-code -- ui/dashboard.html
           npm test
           IGENTIC_IPHONE_BACKEND=fixture npm run smoke
+      - name: Upload verified offline dependency bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: iphone-plugin-npm-offline-${{ github.sha }}
+          path: ${{ runner.temp }}/igentic-npm-offline/
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error

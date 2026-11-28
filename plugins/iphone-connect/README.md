@@ -66,6 +66,36 @@ and does not replace the authenticated replay ledger or hardware receipts.
 - The separate MobileCLI implementation is a legacy **optional** driver; its
   own license applies only when explicitly selected.
 
+### Linux offline dependency bundle
+
+The iPhone Plugin GitHub Actions job exports its isolated npm cache only after
+installing the locked dependencies, restoring that archive into a fresh cache,
+reinstalling with `npm ci --offline`, and passing the plugin checks. Download
+`iphone-plugin-npm-offline-<CI SHA>` from the successful run for the reviewed
+source. The ZIP is platform-specific (CI Linux architecture; see `environment.txt`),
+not an iOS SDK or a browser installation. Keep the matching source ZIP and use a
+compatible Node/npm version. No user npm configuration, credentials or logs are
+included. The archive is a cache, not vendored source or a `node_modules` dump.
+
+After extracting the GitHub artifact to a separate directory, run from
+`plugins/iphone-connect` (set `bundle` to its absolute path):
+
+```bash
+bundle=/absolute/path/to/extracted-artifact
+(cd "$bundle" && sha256sum -c npm-cache.tar.gz.sha256)
+sha256sum -c "$bundle/package-lock.sha256"
+cache=$(mktemp -d)
+tar -C "$cache" -xzf "$bundle/npm-cache.tar.gz"
+npm ci --offline --ignore-scripts --no-audit --no-fund --cache "$cache"
+npm test
+```
+
+Only restore an artifact from a trusted reviewed GitHub run. npm verifies the
+lockfile package integrity; the archive checksum detects corruption, not an
+untrusted publisher. Do not copy the bundle into the repository. Browser-specific
+checks may still need a separately installed compatible browser. Physical iPhone
+checks still require Apple tooling and a paired device.
+
 ### Connection paths: all retained, readiness never transferred
 
 USB-C and Wi-Fi remain long-term supported development routes through the **same**
