@@ -5,6 +5,7 @@ on:
       - 'plugins/iphone-connect/**'
       - 'plugins/igentic-chatgpt-iphone/**'
       - 'ios/Sources/iGenticPluginPolicy/**'
+      - 'ios/Sources/AgentCore/**'
       - 'ios/Package.swift'
       - '.github/workflows/iphone-plugin.yml'
       - '.github/actions/pinned-upload-artifact/**'
