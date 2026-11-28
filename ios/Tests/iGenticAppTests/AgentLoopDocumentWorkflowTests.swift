@@ -79,3 +79,18 @@ extension AgentLoopDocumentWorkflowTests {
         XCTAssertEqual(ids,[])
     }
 }
+
+extension AgentLoopDocumentWorkflowTests {
+    @MainActor
+    func testLiteralKeywordsMatchWholePhrasesAndPreserveSourceOrder() {
+        let lines = ["Ort: Raum Zeder", "Beginn: 14:30", "Wort: kein Treffer"]
+        XCTAssertEqual(AgentLoopDocumentWorkflow.selectLiteralKeywords(["BEGINN", "ort"], lines: lines), [1,2])
+        XCTAssertEqual(AgentLoopDocumentWorkflow.selectLiteralKeywords(["Raum Zeder", "Ort"], lines: lines), [1])
+        XCTAssertEqual(AgentLoopDocumentWorkflow.selectLiteralKeywords(["ort"], lines: ["Wort: nein"]), [])
+        XCTAssertEqual(AgentLoopDocumentWorkflow.selectLiteralKeywords(["Ort", "Ende"], lines: lines), [])
+        XCTAssertEqual(AgentLoopDocumentWorkflow.selectLiteralKeywords(["Ort"], lines: ["Ort A", "Ort B"]), [])
+        XCTAssertFalse(AgentLoopDocumentWorkflow.validKeywords(["Ort", "ORT"]))
+        XCTAssertFalse(AgentLoopDocumentWorkflow.validKeywords(["---"]))
+        XCTAssertFalse(AgentLoopDocumentWorkflow.validKeywords(["Ort\nBeginn"]))
+    }
+}

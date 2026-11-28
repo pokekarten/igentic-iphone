@@ -20,6 +20,38 @@ public enum AgentLoopDocumentWorkflow {
             && !SensitiveDataDetector().detect(in: focus).hasFindings
     }
 
+    /// Literal whole-token phrases only. Every phrase must match exactly one
+    /// source line; ambiguity or absence yields no selection. No model or
+    /// synonym expansion, and never an assertion of semantic correctness.
+    static func keywordTokens(_ value: String) -> [String] {
+        value.folding(options: [.caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+    }
+
+    static func validKeywords(_ keywords: [String]) -> Bool {
+        guard (1...3).contains(keywords.count), keywords.allSatisfy(allowedFocus) else { return false }
+        let tokens = keywords.map(keywordTokens)
+        return tokens.allSatisfy { !$0.isEmpty } && Set(tokens).count == tokens.count
+    }
+
+    static func selectLiteralKeywords(_ keywords: [String], lines: [String]) -> [Int] {
+        guard validKeywords(keywords), (1...32).contains(lines.count) else { return [] }
+        let source = lines.map(keywordTokens)
+        var ids: [Int] = []
+        for keyword in keywords.map(keywordTokens) {
+            let matches = source.indices.filter { index in
+                let line = source[index]
+                guard line.count >= keyword.count else { return false }
+                return (0...(line.count - keyword.count)).contains { offset in
+                    line[offset..<(offset + keyword.count)].elementsEqual(keyword)
+                }
+            }
+            guard matches.count == 1, let match = matches.first else { return [] }
+            if !ids.contains(match + 1) { ids.append(match + 1) }
+        }
+        return ids.sorted()
+    }
+
     /// Explicitly independent questions, one source selection per question.
     /// Never silently skip a question, even when the other selections are valid.
     static func selectPerQuestion(
@@ -116,6 +148,38 @@ private struct AgentLoopDocumentSingleSelection {
 private enum DocumentImageError: Error { case invalidDimensions }
 
 extension AgentLoopDocumentWorkflow {
+    /// Shared native Vision adapter. No language-model session or network.
+    static func recognizeOnDevice(image: Data) async throws -> [String] {
+        guard !image.isEmpty, image.count <= 12_000_000 else { throw DocumentImageError.invalidDimensions }
+        // Forward cancellation to the unstructured OCR worker. Vision may
+        // still finish synchronous work; cancelled results are never admitted.
+        let worker = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            // Reject extreme decompressed dimensions before Vision work.
+            guard let source = CGImageSourceCreateWithData(image as CFData, nil),
+                  CGImageSourceGetCount(source) == 1,
+                  let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? Int,
+                  let height = properties[kCGImagePropertyPixelHeight] as? Int,
+                  (1...8192).contains(width), (1...8192).contains(height),
+                  width * height <= 24_000_000 else {
+                throw DocumentImageError.invalidDimensions
+            }
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = false
+            try Task.checkCancellation()
+            try VNImageRequestHandler(data: image).perform([request])
+            try Task.checkCancellation()
+            return request.results?.compactMap { $0.topCandidates(1).first?.string } ?? []
+        }
+        return try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+    }
+
     public static func runOnDevice(image: Data, focus: String = "Important facts, dates and action items", additionalFocus: String? = nil) async -> AgentLoopDocumentResult {
         guard allowedFocus(focus), additionalFocus.map({ allowedFocus($0) && $0 != focus }) ?? true, !image.isEmpty, image.count <= 12_000_000 else {
             return .init(outcome: .inputRejected, sourceLineCount: 0, excerpts: [])
@@ -130,35 +194,7 @@ extension AgentLoopDocumentWorkflow {
             let d = start.duration(to: .now).components
             return Double(d.seconds) + Double(d.attoseconds) / 1e18
         }
-        return await run(recognize: {
-            // Forward cancellation to the unstructured OCR worker. Vision may
-            // still finish synchronous work; cancelled results are never admitted.
-            let worker = Task.detached(priority: .userInitiated) {
-                try Task.checkCancellation()
-                // Reject extreme decompressed dimensions before Vision work.
-                guard let source = CGImageSourceCreateWithData(image as CFData, nil),
-                      CGImageSourceGetCount(source) == 1,
-                      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-                      let width = properties[kCGImagePropertyPixelWidth] as? Int,
-                      let height = properties[kCGImagePropertyPixelHeight] as? Int,
-                      (1...8192).contains(width), (1...8192).contains(height),
-                      width * height <= 24_000_000 else {
-                    throw DocumentImageError.invalidDimensions
-                }
-                let request = VNRecognizeTextRequest()
-                request.recognitionLevel = .accurate
-                request.usesLanguageCorrection = false
-                try Task.checkCancellation()
-                try VNImageRequestHandler(data: image).perform([request])
-                try Task.checkCancellation()
-                return request.results?.compactMap { $0.topCandidates(1).first?.string } ?? []
-            }
-            return try await withTaskCancellationHandler {
-                try await worker.value
-            } onCancel: {
-                worker.cancel()
-            }
-        }, select: { lines in
+        return await run(recognize: { try await recognizeOnDevice(image: image) }, select: { lines in
             if let additionalFocus {
                 return try await selectPerQuestion(questions: [focus, additionalFocus], lines: lines,
                     choose: { question, sourceLines in
