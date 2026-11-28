@@ -58,7 +58,10 @@ class FactoryTests(unittest.TestCase):
         p = [a["WFWorkflowActionParameters"] for a in actions]
         self.assertEqual(p[2]["WFDictionaryKey"], "taskId")
         self.assertEqual(p[3]["taskID"], p[4]["taskID"])
-        self.assertEqual(p[3]["taskID"]["Value"]["OutputUUID"], p[2]["UUID"])
+        self.assertEqual(p[3]["taskID"], {"WFSerializationType": "WFTextTokenString",
+            "Value": {"string": "\uFFFC", "attachmentsByRange": {"{0, 1}": {
+                "Type": "ActionOutput", "OutputUUID": p[2]["UUID"],
+                "OutputName": "Auftrags-ID"}}}})
         self.assertEqual(p[3]["modelReply"], '{"action":"status.read"}')
         self.assertEqual(p[4]["modelReply"], '{"action":"finish"}')
         self.assertIs(p[3]["finishAfterRead"], False)

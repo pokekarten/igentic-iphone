@@ -109,7 +109,10 @@ def workflow(metadata, bundle, team):
                                            "Name": title},
                       UUID=output, **params)
 
-    task = attachment_token(ids[2], "Auftrags-ID")
+    # AppIntent taskID is a String parameter. Encode the preceding shortcut
+    # action output as a text token so Shortcuts resolves it instead of asking
+    # the user to enter a value (which can mismatch the persisted task ID).
+    task = text_token(ids[2], "Auftrags-ID")
     return {
         "WFWorkflowName": NAME,
         "WFWorkflowClientVersion": "2700.0.4",

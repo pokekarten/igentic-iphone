@@ -116,3 +116,26 @@ The live draft PR #436 head at review start was `ab0c4789ef9d8332c032b0588f26e5d
 - NOT_TESTED in this follow-up: JSON share sheet, additional native tools, App Intents, Shortcuts, Siri, ChatGPT account execution and same-conversation return, full radio-off acceptance. Previous Apple diagnosis and two 6/6 test reports remain historical physical PASS.
 
 No private paths, raw journals, device IDs or screenshots published. No downloads, app removal, network or account changes.
+
+### Native integration follow-up — PR #436 head `bbc88d2`
+
+The following checks were run against exact source commit `bbc88d2915e251afa45efdfb745b5860642cfcc0` in an isolated clean worktree. Results from the previously installed device build are called out separately; the current source could not be installed because this Xcode has no authenticated developer account for the configured team.
+
+| Check | Result | Status |
+|---|---|---|
+| Repository structure, iOS 27 baseline, validation summary | All three repository validation scripts completed successfully. | PASS – local source |
+| iPhone readiness test suite | 23 Python tests passed. | PASS – local automated |
+| Swift package | `swift test --jobs 2`: 378 tests passed; `swift build --jobs 2`: succeeded. | PASS – local automated |
+| Ollama local-output probe | 10 tests passed. The opt-in inference probe reported `skipped_opt_in_required`; Ollama was not running, so no inference or autonomous worker lifecycle was tested. | PASS – probe tests; NOT_TESTED – inference |
+| Qwen MLX host probe | 9 tests passed. The run probe reported `local_runtime_unavailable`; the exact local model artifact was present and its nine files / 351383618 bytes matched the pinned hashes, but Python `mlx_lm` was unavailable. No inference or download occurred. | PASS – artifact integrity and probe tests; BLOCKED – host inference |
+| Simulator UI | Six UI tests passed on the exact source commit. | PASS – simulator |
+| System App Intents | Five tests passed after using local simulator signing. The earlier unsigned run failed with AppIntentsTesting Code 803 (“Customer build”); it was a test-signing configuration failure. | PASS – simulator signed tests |
+| Current signed physical app build | Build could not be provisioned: Xcode had no signed-in developer account for the configured team and no matching local profile. Existing installed app variants and data were preserved; no reinstall was attempted. | BLOCKED – Apple account/profile |
+| Installed physical build identity | The installed iGentic / MLX Preview binaries report version 0.1 build 1, but their source SHA was not independently established as `bbc88d2`. | UNKNOWN – source attribution |
+| Apple Foundation Models diagnostic | On the already-installed MLX Preview, the visible UI reported a completed four-step local diagnostic; an independent container journal read confirmed a completed four-step record. This is a physical observation of the installed build, not an exact-`bbc88d2` acceptance result. | OBSERVED – installed build; exact source NOT_TESTED |
+| Qwen status on device | The installed preview reported no model in app storage. No import, inference, or model download was performed. | PASS – missing-model guard; NOT_TESTED – inference |
+| Physical Status-Loop shortcut | The shortcut was present and launched. iOS unexpectedly prompted for “Auftrags-ID”; a synthetic manual ID was entered once. The app returned `taskMismatch`. An independent journal read confirmed a task remained at `awaitingStatus`, with no status read or completion. The action was not replayed. | FAIL – installed shortcut parameter binding; incomplete task retained |
+| Status-Loop generator correction | The task ID output was encoded as a text token for the AppIntent's String parameter. Regression coverage now checks the exact token and output UUID. All 9 status-loop factory tests passed. This source fix has not yet been installed or physically retested. | PASS – local regression test; physical retest NOT_TESTED |
+| Siri / ChatGPT same-conversation return / offline radios | Not exercised in this follow-up. | NOT_TESTED |
+
+The physical shortcut failure is consistent with the generator attaching an output object where a text parameter is required: iOS fell back to asking for a manual identifier, which did not match the persisted task. The existing open journal task was preserved and no second start was attempted. The corrected generator is staged for the existing PR; an Apple developer account/profile is required to sign and import the corrected build/shortcut for a physical confirmation. No credentials, team identifiers, journal IDs or raw device output are included here.
