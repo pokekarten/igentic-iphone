@@ -52,6 +52,9 @@ jobs:
       - name: Validate required files and forbidden artifacts
         run: python3 scripts/validate_repo_structure.py
 
+      - name: Test offline laboratory report analysis
+        run: python3 -m unittest discover -s scripts -p 'test_analyze_offline_test_lab.py' -v
+
       - name: Validate resource receipt extrema and evidence boundaries
         run: python3 -m unittest discover -s scripts -p 'test_resource_v1_receipt.py' -v
 

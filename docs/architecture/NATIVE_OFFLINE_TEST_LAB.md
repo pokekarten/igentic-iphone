@@ -59,3 +59,29 @@ separate local model benchmark cases with model revision, actual output
 qualification, latency, memory and thermal snapshots. Use the same typed
 report schema or explicitly migrate it. No arbitrary scripts, remote test
 executor, production journal writes, or external provider are required.
+
+## Offline report analysis on any Python host
+
+Save the explicitly shared JSON text as a UTF-8 file outside the public
+repository. No Mac, network, extra package or service is required:
+
+```sh
+python3 scripts/analyze_offline_test_lab.py latest.json
+python3 scripts/analyze_offline_test_lab.py latest.json --baseline earlier.json
+python3 -m unittest discover -s scripts -p 'test_analyze_offline_test_lab.py' -v
+```
+
+The analyzer checks the exact version-1 fields, fixed test sequence, report
+and file size, duplicate keys/IDs and allowed metadata values. It reads
+the first report in each newest-first array. It reports passed, failed and
+unavailable separately, identifies previously passing tests which fail or
+become unavailable, and shows duration deltas only when both outcomes
+passed. Different environment or OS version and repeated run IDs cannot
+be compared. Same OS/environment is necessary but not sufficient for
+performance comparison: device, thermal state, revision and identical
+conditions are not proven by this schema. Exit codes: 0 for successful
+analysis without newly regressed cases (not a release gate), 1 for a
+detected regression in comparison, 2 for invalid/unreadable input or
+incompatible comparison. No raw rejected input is printed. The existing
+Linux CI validates the analyzer on synthetic reports. Real exports from
+a physical device are still needed; no report is automatically uploaded.
