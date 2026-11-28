@@ -36,6 +36,7 @@ struct LocalModelCenterView: View {
     @State private var job: Task<Void, Never>?
     @State private var generation = UUID()
     @State private var message = "Noch keine lokale Prüfung."
+    @State private var capacityMessage: String?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.localQwenDiagnosticRunner) private var diagnosticRunner
     @State private var diagnosticReport: String?
@@ -53,6 +54,13 @@ struct LocalModelCenterView: View {
                 Text("Modellgröße: " + ByteCountFormatter.string(fromByteCount: LocalModelArtifactStore.requiredQwenBytes, countStyle: .file))
                 Text("Wähle einen bereits vollständig verfügbaren Modellordner aus Dateien. Es gibt keinen Download durch iGentic. Dateianbieter können selbst Inhalte nachladen. Vorhandene Modelle werden nicht ersetzt.")
                     .font(.footnote)
+                Button("Freien Speicher für Import prüfen") { checkImportCapacity() }
+                    .accessibilityIdentifier("igentic-model-center-capacity")
+                    .disabled(job != nil || scenePhase != .active)
+                if let capacityMessage {
+                    Text(capacityMessage).font(.footnote)
+                        .accessibilityIdentifier("igentic-model-center-capacity-status")
+                }
                 Button("Lokalen Modellordner auswählen") { choosing = true }
                     .accessibilityIdentifier("igentic-model-center-import")
                     .disabled(job != nil || scenePhase != .active)
@@ -96,10 +104,22 @@ struct LocalModelCenterView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { diagnosticReport = nil }
+            if phase != .active { diagnosticReport = nil; capacityMessage = nil }
             if phase == .background || (phase != .active && diagnosticActive) { stop() }
         }
         .onDisappear { stop() }
+    }
+
+    private func checkImportCapacity() {
+        guard job == nil, scenePhase == .active else { return }
+        do {
+            let reading = try LocalModelImportCapacity.read(at: LocalModelArtifactStore.defaultRoot(),
+                artifactBytes: LocalModelArtifactStore.requiredQwenBytes)
+            let status = reading.sufficient ? "Speicherreserve ausreichend" : "Speicherreserve nicht ausreichend"
+            capacityMessage = "\(status). Frei: \(reading.availableBytes) Bytes. Benötigt: \(reading.requiredBytes) Bytes. Momentaufnahme; beim Import wird erneut geprüft."
+        } catch {
+            capacityMessage = "Freier Speicher konnte nicht zuverlässig gelesen werden. Kein bestätigter Import-Freiraum."
+        }
     }
 
     private func start(source: URL?) {
@@ -107,6 +127,7 @@ struct LocalModelCenterView: View {
         let token = UUID()
         generation = token
         message = "Prüfung läuft."
+        capacityMessage = nil
         diagnosticReport = nil
         let artifactStore = store
         job = Task { @MainActor in
@@ -132,6 +153,8 @@ struct LocalModelCenterView: View {
                     message = "Ziel existiert. Bitte erneut prüfen; nichts wurde ersetzt."
                 } else if (error as? LocalModelArtifactStore.Failure) == .missing {
                     message = "Kein Modell im App-Speicher vorhanden."
+                } else if (error as? LocalModelArtifactStore.Failure) == .insufficientSpace {
+                    message = "Nicht genug freier Speicher für Modell und Sicherheitsreserve. Nichts wurde ersetzt."
                 } else {
                     message = "Übernahme oder Prüfung fehlgeschlagen. Keine neue Modellfreigabe."
                 }

@@ -49,3 +49,19 @@ parsed only until hosted Xcode verification.
   deterministic native core available if MLX is absent.
 - Provide explicit cleanup/removal and eventually resumable reviewed
   downloads as separate features. No weights or user files belong in Git.
+
+## Read-only import capacity preflight
+
+The Model Center can show exact available filesystem bytes and required
+bytes for the fixed artifact plus reserve (currently 418492482).
+Accessibility IDs: igentic-model-center-capacity and
+igentic-model-center-capacity-status. This check creates no model root,
+does not reserve space, and uses the nearest existing directory when the
+root does not yet exist. Rejects a non-directory or symlink at the checked
+path; not protection against hostile ancestor replacement. The import
+independently rechecks capacity on its actual leased root and reports
+insufficient space explicitly. An adequate reading is only a momentary
+capacity observation, not an approved source, successful import or
+runtime admission. Continue only with explicitly selected fully resident
+Files folder, never a cloud placeholder. WLAN need not be disabled for
+this development test; full offline acceptance remains separate.
