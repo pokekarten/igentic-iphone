@@ -50,44 +50,67 @@ public enum MLXProbe {
         }
     }
 
+    private enum DiagnosticFailure: Error { case integrity, resources }
+
+    /// Optional product preview: only the app-owned verified Qwen pin, no
+    /// research candidate or arbitrary directory. Hold the model-store lease
+    /// until all model work returns; the existing journal owns tool execution.
+    @MainActor
+    public static func runInstalledQwenDiagnostic() async throws -> AgentLoopDiagnosticReport {
+        try await LocalModelArtifactStore().withVerifiedQwenForInference { directory, _ in
+            try Task.checkCancellation()
+            guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { throw DiagnosticFailure.resources }
+            return try await performAgent(modelDirectory: directory, candidate: .qwen3).report
+        }
+    }
+
     @MainActor
     public static func runAgent(modelDirectory: URL, candidate: DiagnosticCandidate = .qwen3) async -> String {
         do {
-            // Explicit lab-only candidate. Never changes the automatic router
-            // or qualifies an artifact for production or its license terms.
-            guard case .some(.success(let receipt)) = candidate.model.verifyArtifact(directory: modelDirectory)
-            else { return "MLX_AGENT=integrityRejected" }
-            guard !Task.isCancelled, LargeModelPreflight.canLoad(weightBytes: UInt64(receipt.totalBytes))
-            else { return "MLX_AGENT=resourceBlocked" }
-            let model = try await LLMModelFactory.shared.loadContainer(from: modelDirectory, using: LabLocalTokenizerLoader())
-            guard !Task.isCancelled, LargeModelPreflight.canContinue() else { return "MLX_AGENT=resourceBlocked" }
-            let start = ProcessInfo.processInfo.systemUptime
-            let report = try await AgentLoopLocalDiagnosticWorkflow.runJournaledLocalAdapter(goal: .extended) { request in
+            let result = try await performAgent(modelDirectory: modelDirectory, candidate: candidate)
+            let report = result.report
+            return "MLX_AGENT=\(report.outcome.rawValue); turns=\(report.modelTurns); steps=\(report.steps.map(\.rawValue).joined(separator: ",")); reportPrepared=\(report.localReport != nil); milliseconds=\(result.milliseconds)"
+        } catch DiagnosticFailure.integrity { return "MLX_AGENT=integrityRejected" }
+        catch DiagnosticFailure.resources { return "MLX_AGENT=resourceBlocked" }
+        catch { return "MLX_AGENT=blocked" }
+    }
+
+    @MainActor
+    private static func performAgent(modelDirectory: URL, candidate: DiagnosticCandidate) async throws -> (report: AgentLoopDiagnosticReport, milliseconds: Int) {
+        // Explicit lab-only candidate. Never changes the automatic router
+        // or qualifies an artifact for production or its license terms.
+        guard case .some(.success(let receipt)) = candidate.model.verifyArtifact(directory: modelDirectory)
+        else { throw DiagnosticFailure.integrity }
+        guard !Task.isCancelled, LargeModelPreflight.canLoad(weightBytes: UInt64(receipt.totalBytes))
+        else { throw DiagnosticFailure.resources }
+        let model = try await LLMModelFactory.shared.loadContainer(from: modelDirectory, using: LabLocalTokenizerLoader())
+        guard !Task.isCancelled, LargeModelPreflight.canContinue() else { throw DiagnosticFailure.resources }
+        let start = ProcessInfo.processInfo.systemUptime
+        let report = try await AgentLoopLocalDiagnosticWorkflow.runJournaledLocalAdapter(goal: .extended) { request in
+            try Task.checkCancellation()
+            guard LargeModelPreflight.canContinue() else { return "abort" }
+            let allowed = request.allowedActions
+            let prompt = "Remaining actions: " + allowed.joined(separator: ", ") + ". Already completed: " + request.completedActions.joined(separator: ", ") + ". Choose one remaining action now."
+            let session = ChatSession(model, instructions: "Choose exactly one allowed action. Output a single raw JSON object. Start with { and end with }. No Markdown, no backticks, no code fences, no explanation. Format example: {\"action\":\"status.read\"}. Use only an action listed as remaining.", generateParameters: .init(maxTokens: 48, temperature: 0), additionalContext: ["enable_thinking": false])
+            var reply = ""
+            var invalid = false
+            var completion: GenerateCompletionInfo?
+            for try await event in session.streamDetails(to: prompt) {
                 try Task.checkCancellation()
                 guard LargeModelPreflight.canContinue() else { return "abort" }
-                let allowed = request.allowedActions
-                let prompt = "Remaining actions: " + allowed.joined(separator: ", ") + ". Already completed: " + request.completedActions.joined(separator: ", ") + ". Choose one remaining action now."
-                let session = ChatSession(model, instructions: "Choose exactly one allowed action. Output a single raw JSON object. Start with { and end with }. No Markdown, no backticks, no code fences, no explanation. Format example: {\"action\":\"status.read\"}. Use only an action listed as remaining.", generateParameters: .init(maxTokens: 48, temperature: 0), additionalContext: ["enable_thinking": false])
-                var reply = ""
-                var invalid = false
-                var completion: GenerateCompletionInfo?
-                for try await event in session.streamDetails(to: prompt) {
-                    try Task.checkCancellation()
-                    guard LargeModelPreflight.canContinue() else { return "abort" }
-                    switch event {
-                    case .chunk(let text):
-                        if reply.utf8.count + text.utf8.count <= 256 { reply += text } else { invalid = true }
-                    case .info(let info):
-                        if completion != nil { invalid = true }; completion = info
-                    default: invalid = true
-                    }
+                switch event {
+                case .chunk(let text):
+                    if reply.utf8.count + text.utf8.count <= 256 { reply += text } else { invalid = true }
+                case .info(let info):
+                    if completion != nil { invalid = true }; completion = info
+                default: invalid = true
                 }
-                guard !Task.isCancelled, LargeModelPreflight.canContinue(),
-                      !invalid, let completion, case .stop = completion.stopReason, (1..<48).contains(completion.generationTokenCount), let choice = allowed.first(where: { ProbeDecision.matches(reply, expected: $0) }) else { return "abort" }
-                return choice
             }
-            return "MLX_AGENT=\(report.outcome.rawValue); turns=\(report.modelTurns); steps=\(report.steps.map(\.rawValue).joined(separator: ",")); reportPrepared=\(report.localReport != nil); milliseconds=\(Int((ProcessInfo.processInfo.systemUptime - start)*1000))"
-        } catch { return "MLX_AGENT=blocked" }
+            guard !Task.isCancelled, LargeModelPreflight.canContinue(),
+                  !invalid, let completion, case .stop = completion.stopReason, (1..<48).contains(completion.generationTokenCount), let choice = allowed.first(where: { ProbeDecision.matches(reply, expected: $0) }) else { return "abort" }
+            return choice
+        }
+        return (report, Int((ProcessInfo.processInfo.systemUptime - start)*1000))
     }
 
     public static func run(modelDirectory: URL) async -> String {

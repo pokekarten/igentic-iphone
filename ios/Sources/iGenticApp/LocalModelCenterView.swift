@@ -3,7 +3,33 @@ import AgentCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Explicit Files import, not a downloader or inference provider.
+/// A trusted app host may inject one fixed read-only diagnostic runner.
+/// The base app supplies nil and has no MLX package dependency.
+public struct LocalQwenDiagnosticRunner: Sendable {
+    public let run: @MainActor @Sendable () async throws -> AgentLoopDiagnosticReport
+    public init(run: @escaping @MainActor @Sendable () async throws -> AgentLoopDiagnosticReport) {
+        self.run = run
+    }
+}
+
+private struct LocalQwenDiagnosticRunnerKey: EnvironmentKey {
+    static let defaultValue: LocalQwenDiagnosticRunner? = nil
+}
+
+extension EnvironmentValues {
+    fileprivate var localQwenDiagnosticRunner: LocalQwenDiagnosticRunner? {
+        get { self[LocalQwenDiagnosticRunnerKey.self] }
+        set { self[LocalQwenDiagnosticRunnerKey.self] = newValue }
+    }
+}
+
+public extension View {
+    func localQwenDiagnosticRunner(_ runner: LocalQwenDiagnosticRunner) -> some View {
+        environment(\.localQwenDiagnosticRunner, runner)
+    }
+}
+
+/// Explicit Files import and optional owner-started diagnostic preview.
 @MainActor
 struct LocalModelCenterView: View {
     @State private var choosing = false
@@ -11,6 +37,9 @@ struct LocalModelCenterView: View {
     @State private var generation = UUID()
     @State private var message = "Noch keine lokale Prüfung."
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.localQwenDiagnosticRunner) private var diagnosticRunner
+    @State private var diagnosticReport: String?
+    @State private var diagnosticActive = false
     private let store = LocalModelArtifactStore()
 
     var body: some View {
@@ -31,12 +60,23 @@ struct LocalModelCenterView: View {
                     .accessibilityIdentifier("igentic-model-center-verify")
                     .disabled(job != nil || scenePhase != .active)
                 if job != nil {
-                    ProgressView("Lokale Dateiprüfung läuft")
+                    ProgressView(diagnosticActive ? "Lokale Qwen-Diagnose läuft" : "Lokale Dateiprüfung läuft")
                     Button("Abbrechen") { stop() }
                 }
                 Text(message).accessibilityIdentifier("igentic-model-center-status")
-                Text("Eine erfolgreiche Byteprüfung bedeutet nicht, dass die Haupt-App das Modell bereits ausführen kann. Der MLX-Laufzeitadapter und die Aufgabenqualifikation stehen noch aus.")
+                Text("Eine erfolgreiche Byteprüfung allein ist keine Aufgabenqualifikation.")
                     .font(.caption)
+            }
+            Section("Experimentelle lokale Inferenz") {
+                if let diagnosticRunner {
+                    Text("Nur die feste, lesende Gerätediagnose. Keine freien Aufträge oder Schreibaktionen. Verwende ein importiertes Modell.").font(.caption)
+                    Button("Qwen-Diagnose lokal starten") { startDiagnostic(diagnosticRunner) }
+                        .accessibilityIdentifier("igentic-model-center-diagnose")
+                        .disabled(job != nil || scenePhase != .active)
+                    if let diagnosticReport { Text(diagnosticReport).textSelection(.enabled) }
+                } else {
+                    Text("Diese Grundversion enthält keinen MLX-Laufzeitadapter.").font(.caption)
+                }
             }
         }
         .navigationTitle("Lokale Modelle")
@@ -48,7 +88,8 @@ struct LocalModelCenterView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { stop() }
+            if phase != .active { diagnosticReport = nil }
+            if phase == .background || (phase != .active && diagnosticActive) { stop() }
         }
         .onDisappear { stop() }
     }
@@ -58,6 +99,7 @@ struct LocalModelCenterView: View {
         let token = UUID()
         generation = token
         message = "Prüfung läuft."
+        diagnosticReport = nil
         let artifactStore = store
         job = Task { @MainActor in
             defer { job = nil }
@@ -89,7 +131,36 @@ struct LocalModelCenterView: View {
         }
     }
 
+    private func startDiagnostic(_ runner: LocalQwenDiagnosticRunner) {
+        guard job == nil, scenePhase == .active else { return }
+        let token = UUID()
+        generation = token
+        diagnosticActive = true
+        diagnosticReport = nil
+        message = "Lokale Qwen-Diagnose läuft."
+        job = Task { @MainActor in
+            defer { job = nil; diagnosticActive = false }
+            do {
+                let report = try await runner.run()
+                guard !Task.isCancelled, generation == token, scenePhase == .active else { return }
+                guard report.outcome == .completed,
+                      let checkpoint = try AgentLoopDiagnosticJournal().snapshot(),
+                      checkpoint.matchesTerminalReport(report), checkpoint.goal == .extended,
+                      report.modelTurns == 4 else {
+                    message = "Kein bestätigter Abschluss. Kein automatischer Wiederholungsversuch."
+                    return
+                }
+                diagnosticReport = report.localReport
+                message = "Qwen-Diagnose lokal abgeschlossen: vier bestätigte Schritte."
+            } catch {
+                guard !Task.isCancelled, generation == token, scenePhase == .active else { return }
+                message = "Lokale Diagnose nicht bestätigt. Prüfe Modell, Ressourcen und Auftragsstatus."
+            }
+        }
+    }
+
     private func stop() {
+        diagnosticReport = nil
         guard job != nil else { return }
         generation = UUID()
         job?.cancel()

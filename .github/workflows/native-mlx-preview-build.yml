@@ -1,0 +1,72 @@
+name: Native MLX Preview Build
+
+on:
+  pull_request:
+    paths:
+      - 'app/**'
+      - 'ios/**'
+      - 'Tools/MLXModelLab/**'
+      - 'scripts/prepare_native_mlx_preview.py'
+      - 'scripts/test_prepare_native_mlx_preview.py'
+      - '.github/workflows/native-mlx-preview-build.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-mlx-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  preview-build:
+    name: Optional native MLX preview (unsigned iPhoneOS build)
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - name: Checkout exact PR merge object
+        run: |
+          set -euo pipefail
+          case "${GITHUB_EVENT_NAME}:${GITHUB_REF}" in
+            pull_request:refs/pull/*/merge) ;;
+            *) exit 1 ;;
+          esac
+          git init .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 origin "${GITHUB_REF}"
+          test "$(git rev-parse FETCH_HEAD)" = "${GITHUB_SHA}"
+          git checkout --force FETCH_HEAD
+          git clean -fdx
+          git config --global --add safe.directory "${GITHUB_WORKSPACE}"
+
+      - name: Check Xcode and preview generator
+        run: |
+          set -euo pipefail
+          version="$(xcodebuild -version)"
+          printf '%s\n' "$version"
+          grep -Eq '^Xcode 27([.]|$)' <<< "$version"
+          python3 -m unittest discover -s scripts -p 'test_prepare_native_mlx_preview.py' -v
+          python3 scripts/prepare_native_mlx_preview.py
+          plutil -lint app/iGenticDiagnostics/iGenticDiagnosticsMLX.xcodeproj/project.pbxproj
+
+      - name: Resolve dependencies and compile optional app for arm64
+        run: |
+          set -euo pipefail
+          project=app/iGenticDiagnostics/iGenticDiagnosticsMLX.xcodeproj
+          derived="${RUNNER_TEMP}/iGenticMLXPreview"
+          xcodebuild -project "$project" -scheme iGenticDiagnostics \
+            -configuration Debug -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$derived" -jobs 2 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          app="$derived/Build/Products/Debug-iphoneos/iGenticDiagnostics.app"
+          test -f "$app/iGenticDiagnostics"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = org.example.iGenticDiagnostics.mlxpreview
+          if /usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes' "$app/Info.plist" >/dev/null 2>&1; then
+            echo 'Unexpected URL registration in preview' >&2
+            exit 1
+          fi
+          test "$(lipo -archs "$app/iGenticDiagnostics")" = arm64
+          git diff --exit-code -- app/iGenticDiagnostics/iGenticDiagnostics.xcodeproj

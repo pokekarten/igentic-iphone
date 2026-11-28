@@ -116,3 +116,44 @@ final class LocalModelArtifactStoreTests: XCTestCase {
     #endif
 
 }
+
+extension LocalModelArtifactStoreTests {
+    @MainActor
+    func testInferenceLeaseSurvivesAwaitAndReleasesOnFailure() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = LocalModelArtifactStore(root: dir)
+        do {
+            let _: Bool = try await store.withAsyncLease {
+                await Task.yield()
+                XCTAssertThrowsError(try store.verifyInstalledQwen()) {
+                    XCTAssertEqual($0 as? LocalModelArtifactStore.Failure, .busy)
+                }
+                throw LocalModelArtifactStore.Failure.verificationFailed
+            }
+            XCTFail("expected failure")
+        } catch { XCTAssertEqual(error as? LocalModelArtifactStore.Failure, .verificationFailed) }
+        XCTAssertThrowsError(try store.verifyInstalledQwen()) {
+            XCTAssertEqual($0 as? LocalModelArtifactStore.Failure, .missing)
+        }
+        let completed = try await store.withAsyncLease { true }
+        XCTAssertTrue(completed)
+    }
+
+    @MainActor
+    func testMissingArtifactNeverInvokesRuntime() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = LocalModelArtifactStore(root: dir)
+        do {
+            _ = try await store.withVerifiedQwenForInference { _, _ in
+                XCTFail("missing artifact must not reach runtime")
+                return true
+            }
+            XCTFail("expected missing")
+        } catch { XCTAssertEqual(error as? LocalModelArtifactStore.Failure, .missing) }
+        XCTAssertThrowsError(try store.verifyInstalledQwen()) {
+            XCTAssertEqual($0 as? LocalModelArtifactStore.Failure, .missing)
+        }
+    }
+}

@@ -3,6 +3,9 @@ import AppIntents
 import UIKit
 import AgentCore
 import iGenticApp
+#if IGENTIC_LOCAL_MLX_PREVIEW
+import MLXProbe
+#endif
 
 @main
 struct iGenticDiagnosticsApp: App {
@@ -47,6 +50,9 @@ struct iGenticDiagnosticsApp: App {
                     iGenticChatGPTHandoffPreviewReceiptWriter.writeObserved(route: route)
                 }
             )
+            #if IGENTIC_LOCAL_MLX_PREVIEW
+            .localQwenDiagnosticRunner(.init(run: { try await MLXProbe.runInstalledQwenDiagnostic() }))
+            #endif
             .overlay(alignment: .top) {
                 if !physicalProbeStatus.isEmpty {
                     Text(physicalProbeStatus).padding().background(.regularMaterial)
@@ -670,6 +676,7 @@ struct iGenticChatGPTFollowUpIntent: AppIntent {
 // Featured shortcuts are installed by iOS with the app (no manual import).
 // Keep the catalog small: the other typed App Intents remain available as
 // building blocks in the Shortcuts editor for owner-configured AI workflows.
+#if !IGENTIC_LOCAL_MLX_PREVIEW
 struct iGenticDiagnosticsShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
@@ -733,6 +740,8 @@ struct iGenticDiagnosticsShortcuts: AppShortcutsProvider {
         )
     }
 }
+
+#endif
 
 // Per-launch, one-purpose, privacy-safe device bridge. The host passes a fresh
 // UUID nonce to Apple's CoreDevice launch service. Our own view emits a tiny

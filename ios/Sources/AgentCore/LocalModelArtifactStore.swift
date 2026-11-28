@@ -48,6 +48,31 @@ public struct LocalModelArtifactStore: Sendable {
         }
     }
 
+    /// Trusted in-process runtime only. Hold the same cooperative lease
+    /// through verification, load and inference, including all awaits.
+    /// A caller must finish all work before returning; do not retain the URL
+    /// or launch unstructured inference that outlives the operation.
+    public func withVerifiedQwenForInference<T: Sendable>(
+        operation: @Sendable (URL, PinnedMLXSnapshot.Receipt) async throws -> T
+    ) async throws -> T {
+        try await withAsyncLease {
+            guard try exists(destination) else { throw Failure.missing }
+            let receipt = try PinnedMLXSnapshot.verifyQwen3(directory: destination).get()
+            try Task.checkCancellation()
+            return try await operation(destination, receipt)
+        }
+    }
+
+    func withAsyncLease<T: Sendable>(_ operation: @Sendable () async throws -> T) async throws -> T {
+        try Task.checkCancellation()
+        let fd = try acquireLease()
+        defer { _ = close(fd) }
+        try Task.checkCancellation()
+        let result = try await operation()
+        try Task.checkCancellation()
+        return result
+    }
+
     /// Internal fixture seam. Production supplies only the compiled pin and
     /// its existing SHA256 verifier. Caller controls the private root; no
     /// protection against a hostile ancestor or unrelated process writing it.
@@ -98,6 +123,12 @@ public struct LocalModelArtifactStore: Sendable {
     }
 
     private func withLease<T>(_ body: () throws -> T) throws -> T {
+        let fd = try acquireLease()
+        defer { _ = close(fd) }
+        return try body()
+    }
+
+    private func acquireLease() throws -> Int32 {
         guard root.isFileURL else { throw Failure.unsafeDirectory }
         if !(try exists(root)) {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -114,11 +145,10 @@ public struct LocalModelArtifactStore: Sendable {
         let fd = open(root.appendingPathComponent(".model-import.lock").path,
                       O_CREAT | O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw Failure.busy }
-        defer { _ = close(fd) }
         guard fstat(fd, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
               info.st_uid == geteuid(), info.st_nlink == 1, info.st_mode & 0o077 == 0,
-              flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw Failure.busy }
-        return try body()
+              flock(fd, LOCK_EX | LOCK_NB) == 0 else { _ = close(fd); throw Failure.busy }
+        return fd
     }
 
     private func copy(entry: PinnedMLXSnapshot.Entry, sourceFD: Int32, to url: URL) throws {

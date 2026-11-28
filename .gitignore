@@ -5,3 +5,4 @@ __pycache__/
 .build/
 ios/.build/
 DerivedData/
+app/iGenticDiagnostics/iGenticDiagnosticsMLX.xcodeproj/
