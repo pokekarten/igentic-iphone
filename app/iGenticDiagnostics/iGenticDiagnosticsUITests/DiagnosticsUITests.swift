@@ -34,7 +34,10 @@ final class DiagnosticsUITests: XCTestCase {
     @MainActor
     func testChatGPTHandoffOpensPreviewWithoutAutomaticNavigation() {
         let app = XCUIApplication()
-        app.launch()
+        app.activate()
+        // An earlier URL test can leave its preview presented in the warm app.
+        let closePreview = app.buttons["Schließen"]
+        if closePreview.exists { closePreview.tap() }
         // Initial setup still needs the owner's local confirmation.
         let confirm = app.buttons["Confirm and continue"]
         if confirm.waitForExistence(timeout: 10) { confirm.tap() }
@@ -42,6 +45,7 @@ final class DiagnosticsUITests: XCTestCase {
 
         // Apple XCUIApplication.open exercises the real custom URL dispatch
         // and SwiftUI onOpenURL rather than only calling the Swift URL parser.
+        XCTAssertFalse(app.buttons["igentic-handoff-open-discovery"].exists)
         let url = URL(string: "igentic://handoff/v1/discovery")!
         app.open(url)
         let preview = app.staticTexts[
