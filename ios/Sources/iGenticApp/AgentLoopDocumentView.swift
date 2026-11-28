@@ -96,6 +96,10 @@ private struct AgentLoopKeywordTaskView: View {
     @State private var message: String?
     @Environment(\.scenePhase) private var scenePhase
     private let journal = AgentLoopLocalTaskJournal()
+    private let workspace = LocalWorkspaceStore()
+    @State private var noteName = "dokument"
+    @State private var noteDraft: LocalWorkspaceSourceDraft?
+    @State private var noteFeedback: String?
 
     private var keywords: [String] {
         [first, second].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -141,16 +145,33 @@ private struct AgentLoopKeywordTaskView: View {
                     ForEach(Array(result.localExcerpts.enumerated()), id: \.offset) { _, excerpt in
                         Text(excerpt).textSelection(.enabled)
                     }
-                    Text("Vergleiche die erkannten Zeilen mit dem Original. Nur der Auftragsstatus wird gespeichert, keine Dokumentinhalte.").font(.caption)
+                    Text("Vergleiche die erkannten Zeilen mit dem Original. Ohne deine ausdrückliche Freigabe wird nur der Auftragsstatus gespeichert.").font(.caption)
+                    TextField("Name der lokalen Notiz", text: $noteName)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("igentic-native-note-name")
+                    Button("Quellzeilen als Notiz prüfen") { prepareNote(result) }
+                        .accessibilityIdentifier("igentic-native-note-preview")
+                        .disabled(job != nil || scenePhase != .active || journalBlocked)
+                    if let noteDraft, noteDraft.attemptID == id {
+                        Text("Vorher: " + (noteDraft.preview.previous ?? "(neue Notiz)"))
+                            .textSelection(.enabled)
+                        Text("Nachher: " + noteDraft.preview.proposed).textSelection(.enabled)
+                        Button("Diese Quellzeilen lokal speichern") { saveNote(noteDraft) }
+                            .accessibilityIdentifier("igentic-native-note-save")
+                            .disabled(job != nil || scenePhase != .active || journalBlocked)
+                    }
+                    if let noteFeedback { Text(noteFeedback).font(.footnote) }
                 }
                 .accessibilityIdentifier("igentic-native-keyword-result")
             }
         }
         .navigationTitle("Offline-Auftrag")
         .onAppear { refresh() }
-        .onChange(of: selection) { _, _ in result = nil; message = nil }
-        .onChange(of: first) { _, _ in result = nil; message = nil }
-        .onChange(of: second) { _, _ in result = nil; message = nil }
+        .onChange(of: selection) { _, _ in stop() }
+        .onChange(of: first) { _, _ in stop() }
+        .onChange(of: second) { _, _ in stop() }
+        .onChange(of: noteName) { _, _ in clearNote() }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { stop() } else if job == nil { refresh() }
         }
@@ -158,9 +179,13 @@ private struct AgentLoopKeywordTaskView: View {
     }
 
     private func refresh() {
-        guard scenePhase == .active else { record = nil; journalBlocked = true; return }
-        do { record = try journal.snapshot(); journalBlocked = false }
-        catch { record = nil; journalBlocked = true; result = nil }
+        guard scenePhase == .active else { record = nil; journalBlocked = true; clearNote(); return }
+        do {
+            record = try journal.snapshot(); journalBlocked = false
+            if let result, record?.id != result.attemptID || record?.status != .completed {
+                self.result = nil; clearNote()
+            }
+        } catch { record = nil; journalBlocked = true; result = nil; clearNote() }
     }
 
     private func abandon(_ id: UUID) {
@@ -171,8 +196,34 @@ private struct AgentLoopKeywordTaskView: View {
         refresh()
     }
 
+    private func clearNote() {
+        noteDraft = nil; noteFeedback = nil
+    }
+
+    private func prepareNote(_ result: AgentLoopLocalTaskController.Result) {
+        guard job == nil, scenePhase == .active, !journalBlocked else { return }
+        clearNote()
+        do {
+            noteDraft = try LocalWorkspaceSourceDraft.prepare(result: result, name: noteName,
+                journal: journal, store: workspace)
+            noteFeedback = "Nur Vorschau. Noch nichts gespeichert."
+        } catch { noteFeedback = "Vorschau nicht möglich. Prüfe Notizname und Auftragsstatus." }
+    }
+
+    private func saveNote(_ draft: LocalWorkspaceSourceDraft) {
+        guard job == nil, scenePhase == .active, !journalBlocked,
+              result?.attemptID == draft.attemptID, draft.preview.name == noteName,
+              let current = noteDraft, current.attemptID == draft.attemptID,
+              current.preview == draft.preview else { return }
+        noteDraft = nil
+        do {
+            try current.save(journal: journal, store: workspace, confirmedByOwner: true)
+            noteFeedback = "Quellzeilen lokal gespeichert. Du findest sie im lokalen Arbeitsbereich."
+        } catch { noteFeedback = "Nicht gespeichert. Erstelle eine neue Vorschau." }
+    }
+
     private func stop() {
-        generation = UUID(); job?.cancel(); result = nil; message = nil
+        generation = UUID(); job?.cancel(); result = nil; message = nil; clearNote()
     }
 
     private func start() {
@@ -180,7 +231,7 @@ private struct AgentLoopKeywordTaskView: View {
               let item = selection, AgentLoopDocumentWorkflow.validKeywords(keywords) else { return }
         let requested = keywords
         let token = UUID()
-        generation = token; result = nil; record = nil; message = nil
+        generation = token; result = nil; record = nil; message = nil; clearNote()
         job = Task { @MainActor in
             defer { job = nil; refresh() }
             let start = ContinuousClock.now
