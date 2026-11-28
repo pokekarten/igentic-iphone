@@ -1,4 +1,5 @@
 import Foundation
+import AgentCore
 
 /// First composition slice for explicitly owner-selected, in-process local reads.
 /// Not a model-callable tool, durable queue, permission grant, or remote executor.
@@ -10,7 +11,7 @@ final class AgentLoopLocalTaskController {
 
     struct Result: Sendable, Equatable {
         enum Outcome: Equatable, Sendable {
-            case completed, diagnosticsFailed, documentFailed, cancelled, expired, alreadyStarted, journalFailed
+            case completed, diagnosticsFailed, documentFailed, cancelled, expired, alreadyStarted, journalFailed, modelUnavailable
         }
         let outcome: Outcome
         let completed: [Stage]
@@ -96,6 +97,46 @@ final class AgentLoopLocalTaskController {
             await AgentLoopLocalTaskController().run(goal: .extended, readStatus: readStatus,
                 checkModel: checkModel, recognize: recognize, select: { lines in
                     AgentLoopDocumentWorkflow.selectLiteralKeywords(keywords, lines: lines)
+                }, elapsed: elapsed, checkpoint: checkpoint)
+        }
+    }
+
+    /// A trusted in-process adapter bound to one exact admitted model. The
+    /// adapter must verify the model at load, enforce resource limits during
+    /// inference and return source indices only. No external provider path.
+    struct DocumentProvider {
+        let candidate: OfflineModelRouter.Candidate
+        let select: @MainActor (String, [String]) async throws -> [Int]
+    }
+
+    /// Model-assisted source extraction uses the same native controller,
+    /// policy, deadline and journal as the model-free keyword workflow.
+    /// Select once before reading; recheck only the selected provider before
+    /// inference. Never replay a task or silently change its meaning.
+    static func runModelTask(
+        journal: AgentLoopLocalTaskJournal, focus: String, providers: [DocumentProvider],
+        budget: @MainActor () -> DeviceModelBudget,
+        readStatus: @MainActor () -> AgentLoopLocalStatus,
+        checkModel: @MainActor () -> Bool,
+        recognize: @MainActor () async throws -> [String],
+        elapsed: @MainActor () -> TimeInterval
+    ) async throws -> Result {
+        func rejected(_ outcome: Result.Outcome) -> Result {
+            .init(outcome: outcome, completed: [], localDiagnostics: nil, localExcerpts: [])
+        }
+        guard AgentLoopDocumentWorkflow.allowedFocus(focus) else { return rejected(.documentFailed) }
+        try Task.checkCancellation()
+        guard case let .model(model) = OfflineModelRouter.select(role: .documentSelection,
+            sensitivity: .contextualPrivateData, candidates: providers.map(\.candidate), budget: budget()),
+              let provider = providers.first(where: { $0.candidate.model == model })
+        else { return rejected(.modelUnavailable) }
+        return try await journal.run { checkpoint in
+            await AgentLoopLocalTaskController().run(goal: .extended, readStatus: readStatus,
+                checkModel: checkModel, recognize: recognize, select: { lines in
+                    try Task.checkCancellation()
+                    guard OfflineModelRouter.select(role: .documentSelection, sensitivity: .contextualPrivateData,
+                        candidates: [provider.candidate], budget: budget()) == .model(model) else { return [] }
+                    return try await provider.select(focus, lines)
                 }, elapsed: elapsed, checkpoint: checkpoint)
         }
     }

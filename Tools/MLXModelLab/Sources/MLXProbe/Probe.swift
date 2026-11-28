@@ -34,19 +34,37 @@ public enum MLXProbe {
         } catch { return "MLX_AGENT=blocked" }
     }
 
-    public enum DiagnosticCandidate: Sendable { case qwen3, qwen35Research }
+    public enum DiagnosticCandidate: Sendable {
+        case qwen3, qwen35Research, lfm350Research, lfm12Research, qwen2bResearch, qwen4bResearch, miniCPM5Research
+
+        var model: OfflineModelRouter.Model {
+            switch self {
+            case .qwen3: .qwen3
+            case .qwen35Research: .qwen35
+            case .lfm350Research: .lfm350
+            case .lfm12Research: .lfm12
+            case .qwen2bResearch: .qwen2b
+            case .qwen4bResearch: .qwen4b
+            case .miniCPM5Research: .miniCPM5
+            }
+        }
+    }
 
     @MainActor
     public static func runAgent(modelDirectory: URL, candidate: DiagnosticCandidate = .qwen3) async -> String {
         do {
-            // Explicit lab-only candidate. Never changes the automatic router.
-            let admission = candidate == .qwen3
-                ? AgentCore.PinnedMLXSnapshot.verifyQwen3(directory: modelDirectory)
-                : AgentCore.PinnedMLXSnapshot.verifyQwen35Research(directory: modelDirectory)
-            guard case .success = admission else { return "MLX_AGENT=integrityRejected" }
+            // Explicit lab-only candidate. Never changes the automatic router
+            // or qualifies an artifact for production or its license terms.
+            guard case .some(.success(let receipt)) = candidate.model.verifyArtifact(directory: modelDirectory)
+            else { return "MLX_AGENT=integrityRejected" }
+            guard !Task.isCancelled, LargeModelPreflight.canLoad(weightBytes: UInt64(receipt.totalBytes))
+            else { return "MLX_AGENT=resourceBlocked" }
             let model = try await LLMModelFactory.shared.loadContainer(from: modelDirectory, using: LabLocalTokenizerLoader())
+            guard !Task.isCancelled, LargeModelPreflight.canContinue() else { return "MLX_AGENT=resourceBlocked" }
             let start = ProcessInfo.processInfo.systemUptime
             let report = try await AgentLoopLocalDiagnosticWorkflow.runJournaledLocalAdapter(goal: .extended) { request in
+                try Task.checkCancellation()
+                guard LargeModelPreflight.canContinue() else { return "abort" }
                 let allowed = request.allowedActions
                 let prompt = "Remaining actions: " + allowed.joined(separator: ", ") + ". Already completed: " + request.completedActions.joined(separator: ", ") + ". Choose one remaining action now."
                 let session = ChatSession(model, instructions: "Choose exactly one allowed action. Output a single raw JSON object. Start with { and end with }. No Markdown, no backticks, no code fences, no explanation. Format example: {\"action\":\"status.read\"}. Use only an action listed as remaining.", generateParameters: .init(maxTokens: 48, temperature: 0), additionalContext: ["enable_thinking": false])
@@ -54,6 +72,8 @@ public enum MLXProbe {
                 var invalid = false
                 var completion: GenerateCompletionInfo?
                 for try await event in session.streamDetails(to: prompt) {
+                    try Task.checkCancellation()
+                    guard LargeModelPreflight.canContinue() else { return "abort" }
                     switch event {
                     case .chunk(let text):
                         if reply.utf8.count + text.utf8.count <= 256 { reply += text } else { invalid = true }
@@ -62,7 +82,8 @@ public enum MLXProbe {
                     default: invalid = true
                     }
                 }
-                guard !invalid, let completion, case .stop = completion.stopReason, (1..<48).contains(completion.generationTokenCount), let choice = allowed.first(where: { ProbeDecision.matches(reply, expected: $0) }) else { return "abort" }
+                guard !Task.isCancelled, LargeModelPreflight.canContinue(),
+                      !invalid, let completion, case .stop = completion.stopReason, (1..<48).contains(completion.generationTokenCount), let choice = allowed.first(where: { ProbeDecision.matches(reply, expected: $0) }) else { return "abort" }
                 return choice
             }
             return "MLX_AGENT=\(report.outcome.rawValue); turns=\(report.modelTurns); steps=\(report.steps.map(\.rawValue).joined(separator: ",")); reportPrepared=\(report.localReport != nil); milliseconds=\(Int((ProcessInfo.processInfo.systemUptime - start)*1000))"
