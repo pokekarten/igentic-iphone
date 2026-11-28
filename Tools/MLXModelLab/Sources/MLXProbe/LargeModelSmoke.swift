@@ -3,9 +3,6 @@ import os
 import AgentCore
 import MLXLLM
 import MLXLMCommon
-import MLXHuggingFace
-import Tokenizers
-import HuggingFace
 
 /// Explicit isolated text-model smoke; no tools, no automatic retries.
 public enum LargeModelSmoke {
@@ -27,7 +24,7 @@ public enum LargeModelSmoke {
         }
         do {
             let start = ProcessInfo.processInfo.systemUptime
-            let model = try await LLMModelFactory.shared.loadContainer(from: modelDirectory, using: #huggingFaceTokenizerLoader())
+            let model = try await LLMModelFactory.shared.loadContainer(from: modelDirectory, using: LabLocalTokenizerLoader())
             let after = available()
             print("\(prefix)_LOAD=completed; files=\(receipt.fileCount); bytes=\(receipt.totalBytes); milliseconds=\(Int((ProcessInfo.processInfo.systemUptime-start)*1000)); availableBefore=\(before); availableAfter=\(after)")
             let cases = [("Return only the integer 18 plus 7.", "25"),

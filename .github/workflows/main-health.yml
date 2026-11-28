@@ -23,11 +23,15 @@ defaults:
 
 jobs:
   health-summary:
+    # PR workflows report their own evidence. Only default-branch runs can
+    # contribute to main health; a manual summary is not a test result.
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.head_branch == github.event.repository.default_branch && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event != 'pull_request' && github.event.workflow_run.event != 'pull_request_target') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
       WORKFLOW_RUN_NAME: ${{ github.event.workflow_run.name }}
       WORKFLOW_RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+      WORKFLOW_RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
     steps:
       - name: Summarize triggering workflow
         run: |
@@ -36,13 +40,13 @@ jobs:
             echo ""
             echo "Event: ${GITHUB_EVENT_NAME}"
             echo "Repository: ${GITHUB_REPOSITORY}"
-            echo "Commit: ${GITHUB_SHA}"
-            echo ""
             if [ "${GITHUB_EVENT_NAME}" = "workflow_run" ]; then
-              echo "Triggered by workflow completion."
-              echo "Workflow conclusion is available in the GitHub event payload."
+              echo "Tested commit: ${WORKFLOW_RUN_HEAD_SHA}"
+              echo "Upstream workflow: ${WORKFLOW_RUN_NAME}"
+              echo "Upstream conclusion: ${WORKFLOW_RUN_CONCLUSION}"
+              echo "This is evidence for the tested commit, not a fresh validation of current main."
             else
-              echo "Manual health summary requested."
+              echo "Manual health summary requested for ${GITHUB_SHA}; no test was run."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -50,6 +54,8 @@ jobs:
         if: ${{ github.event_name == 'workflow_run' }}
         run: |
           set -euo pipefail
+          [[ "${WORKFLOW_RUN_HEAD_SHA}" =~ ^[0-9a-f]{40}$ ]]
+          echo "Tested commit: ${WORKFLOW_RUN_HEAD_SHA}"
           echo "Workflow: ${WORKFLOW_RUN_NAME}"
           echo "Conclusion: ${WORKFLOW_RUN_CONCLUSION}"
           if [ "${WORKFLOW_RUN_CONCLUSION}" != "success" ]; then

@@ -10,7 +10,9 @@ runs the canonical validation commands.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
+import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -52,8 +54,9 @@ GITHUB_CHECKS = [
     "Pull Request Quality",
     "Repo Audit",
     "Docs Consistency",
-    "Swift workflow, if Swift code changed",
-    "Phase 0 CI Validation, if required",
+    "Phase 0 CI Validation",
+    "Commit Email Privacy",
+    "Swift workflow, supporting evidence if Swift code changed",
 ]
 
 
@@ -68,6 +71,26 @@ def rel(path: Path) -> str:
     return path.relative_to(ROOT).as_posix()
 
 
+def repository_files(root: Path) -> list[Path]:
+    """Include tracked and unignored files; exclude generated ZIP-local outputs.
+
+    Tracked files remain visible even if their names match ignore rules.
+    In an exported source tree there is no index, so prune only known local
+    dependency/build directories. Never follow directory symlinks.
+    """
+    if (root / ".git").exists():
+        output = subprocess.check_output(
+            ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+        )
+        return sorted({root / os.fsdecode(name) for name in output.split(b"\0") if name})
+    ignored_dirs = {".git", "node_modules", ".build", ".venv", "__pycache__", ".pytest_cache", "DerivedData"}
+    files = []
+    for directory, dirs, names in os.walk(root, followlinks=False):
+        dirs[:] = [name for name in dirs if name not in ignored_dirs]
+        files.extend(Path(directory) / name for name in names)
+    return sorted(files)
+
+
 def check_required_files() -> CheckResult:
     missing = [path for path in REQUIRED_FILES if not (ROOT / path).exists()]
     if missing:
@@ -77,19 +100,21 @@ def check_required_files() -> CheckResult:
 
 def check_forbidden_paths() -> CheckResult:
     matches: list[str] = []
-    for path in ROOT.rglob("*"):
-        if ".git" in path.parts or not path.is_file():
+    for path in repository_files(ROOT):
+        if not path.is_file() and not path.is_symlink():
             continue
         lowered = path.name.lower()
         if any(hint in lowered for hint in FORBIDDEN_PATH_HINTS):
             matches.append(rel(path))
     if matches:
         return CheckResult("forbidden path hints", False, ", ".join(matches))
-    return CheckResult("forbidden path hints", True, "no obvious secret/signing-file names found")
+    return CheckResult("forbidden path hints", True, "no obvious secret/signing-file names in reviewed source paths")
 
 
 def check_markdown_nonempty() -> CheckResult:
-    empty = [rel(path) for path in ROOT.rglob("*.md") if ".git" not in path.parts and path.read_text(encoding="utf-8").strip() == ""]
+    empty = [rel(path) for path in repository_files(ROOT)
+             if path.suffix == ".md" and path.is_file() and not path.is_symlink()
+             and path.read_text(encoding="utf-8").strip() == ""]
     if empty:
         return CheckResult("markdown files", False, "empty: " + ", ".join(empty))
     return CheckResult("markdown files", True, "all markdown files are non-empty")

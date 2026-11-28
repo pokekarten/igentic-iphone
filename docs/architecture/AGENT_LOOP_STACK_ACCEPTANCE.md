@@ -17,6 +17,14 @@ The old manifest therefore correctly fails closed; it was not repinned.
 Its 13 local contract tests passed. This does not rerun the historical
 stack or replace current integrated CI and physical acceptance.
 
+## Status on 2026-11-28
+
+The eight historical source branches have now been retired. The manifest is
+preserved as historical evidence and its remote-head modes are expected to fail
+closed. For the current consolidated source use the current-tree runner described
+in [integrated acceptance](../INTEGRATED_IPHONE_ACCEPTANCE.md). Do not recreate
+or silently repin obsolete refs to obtain a green result.
+
 ## Why this is necessary
 
 Different iGentic chats are working concurrently on distinct components.

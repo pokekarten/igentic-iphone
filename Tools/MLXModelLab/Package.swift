@@ -7,4 +7,4 @@ let package = Package(name: "MLXProbe", platforms: [.iOS("27.0")], products: [.l
     .package(url: "https://github.com/huggingface/swift-huggingface", revision: "b721959445b617d0bf03910b2b4aced345fd93bf")
 ], targets: [.target(name: "MLXProbe", dependencies: [
     .product(name: "iGenticApp", package: "ios"), .product(name: "AgentCore", package: "ios"),
-    .product(name: "MLXLLM", package: "mlx-swift-lm"), .product(name: "MLXLMCommon", package: "mlx-swift-lm"), .product(name: "MLXHuggingFace", package: "mlx-swift-lm"), .product(name: "Tokenizers", package: "swift-transformers"), .product(name: "HuggingFace", package: "swift-huggingface")])])
+    .product(name: "MLXLLM", package: "mlx-swift-lm"), .product(name: "MLXLMCommon", package: "mlx-swift-lm"), .product(name: "Tokenizers", package: "swift-transformers"), .product(name: "HuggingFace", package: "swift-huggingface")])])
