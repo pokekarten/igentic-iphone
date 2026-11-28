@@ -1,0 +1,51 @@
+import Foundation
+import XCTest
+@testable import iGenticApp
+
+final class OfflineTestLabTests: XCTestCase {
+    @MainActor
+    func testNativeSuiteAndPortableMetadata() async throws {
+        let report = try await OfflineTestLab.run()
+        XCTAssertTrue(report.valid)
+        XCTAssertEqual(report.measurements.dropLast().map(\.outcome), Array(repeating: .passed, count: 5))
+        #if !os(iOS)
+        XCTAssertEqual(report.measurements.last?.outcome, .unavailable)
+        #endif
+        let json = String(decoding: try OfflineTestHistory.encode([report]), as: UTF8.self)
+        for forbidden in ["Notiz", "Akku", "localReport", "statusAvailable", "deviceName"] {
+            XCTAssertFalse(json.contains(forbidden))
+        }
+    }
+
+    @MainActor
+    func testHistoryReopensAndRetainsLastTen() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("history.json")
+        let store = OfflineTestHistory(url: url)
+        XCTAssertTrue(try store.load().isEmpty)
+        var last: UUID?
+        for _ in 0..<11 {
+            let report = try await OfflineTestLab.run()
+            last = report.run
+            _ = try store.append(report)
+        }
+        let reopened = try OfflineTestHistory(url: url).load()
+        XCTAssertEqual(reopened.count, 10)
+        XCTAssertEqual(reopened.first?.run, last)
+        XCTAssertThrowsError(try store.append(reopened[0]))
+    }
+
+    @MainActor
+    func testInvalidHistoryIsNotOverwritten() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        let url = root.appendingPathComponent("history.json")
+        let original = Data("invalid".utf8)
+        try original.write(to: url)
+        let report = try await OfflineTestLab.run()
+        XCTAssertThrowsError(try OfflineTestHistory(url: url).append(report))
+        XCTAssertEqual(try Data(contentsOf: url), original)
+    }
+}
