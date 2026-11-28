@@ -106,3 +106,13 @@ Nach dem obigen Bericht wurde die MLX-Preview erneut sichtbar über Xcode Device
 ### Qwen-Preview: kontrollierte Ablehnung ohne Modell
 
 Die vorherige Qwen-Diagnoseaktion erzeugte in der physischen MLX-Preview die Meldung „Lokale Diagnose nicht bestätigt. Prüfe Modell, Ressourcen und Auftragsstatus.“ Es folgte kein Download und keine Inferenz. Diese UI-Beobachtung ergänzt den bestätigten Zustand „Kein Modell im App-Speicher vorhanden.“ Der freie Gerätespeicher wurde nicht zuverlässig ausgelesen; daher wurde kein Modellordner übertragen/importiert. Status: **PASS** für die sichere Ablehnung, **NOT_TESTED** für Gerätespeicher, Import und Qwen-Inferenz.
+
+### Source/Linux follow-up — capacity preflight, no new physical observation
+
+The live draft PR #436 head at review start was `ab0c4789ef9d8332c032b0588f26e5d30cbb9ff4`. Existing physical results remain attributed to the installed `f34199a` source. The Mac development connection was unavailable; no new device action or local Mac file access was performed.
+
+- PASS (Linux, focused): added a read-only model-import capacity helper and four synthetic Swift tests; exact threshold 418492482 bytes, invalid requirements, no directory creation, existing file/symlink rejection and non-file URL rejection. Tested the two new Swift files with Swift 6.2.1 in an isolated older ZIP checkout, not a full exact-head build. The new UI entry and shared importer threshold require combined Xcode/CI validation.
+- BLOCKED (physical): live free capacity, current local model file hashes, transfer through the supported Files picker, import and Qwen inference. No device action repeated. The prior missing-model safety result remains PASS, not inference.
+- NOT_TESTED in this follow-up: JSON share sheet, additional native tools, App Intents, Shortcuts, Siri, ChatGPT account execution and same-conversation return, full radio-off acceptance. Previous Apple diagnosis and two 6/6 test reports remain historical physical PASS.
+
+No private paths, raw journals, device IDs or screenshots published. No downloads, app removal, network or account changes.

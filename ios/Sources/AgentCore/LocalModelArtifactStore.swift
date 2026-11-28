@@ -15,7 +15,6 @@ public struct LocalModelArtifactStore: Sendable {
     }
 
     public static let requiredQwenBytes = PinnedMLXSnapshot.qwenFiles.reduce(Int64(0)) { $0 + $1.bytes }
-    private static let reserveBytes: Int64 = 64 * 1024 * 1024
     private let root: URL
     public init(root: URL = defaultRoot()) { self.root = root }
     public static func defaultRoot() -> URL {
@@ -86,7 +85,8 @@ public struct LocalModelArtifactStore: Sendable {
                   Set(entries.map(\.name)).count == entries.count,
                   entries.allSatisfy({ $0.bytes > 0 && !$0.name.isEmpty && $0.name != "." && $0.name != ".." && !$0.name.contains("/") && !$0.name.contains("\0") }) else { throw Failure.invalidSource }
             let fs = try FileManager.default.attributesOfFileSystem(forPath: root.path)
-            guard let free = fs[.systemFreeSize] as? NSNumber, free.int64Value >= total + Self.reserveBytes else { throw Failure.insufficientSpace }
+            let required = try LocalModelImportCapacity.requiredBytes(forArtifactBytes: total)
+            guard let free = fs[.systemFreeSize] as? NSNumber, free.int64Value >= required else { throw Failure.insufficientSpace }
             guard source.isFileURL else { throw Failure.invalidSource }
             let sourceFD = open(source.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
             guard sourceFD >= 0 else { throw Failure.invalidSource }
