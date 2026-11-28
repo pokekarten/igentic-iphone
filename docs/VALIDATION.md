@@ -36,11 +36,13 @@ For a PR to be treated as merge-ready, the equivalent CI checks must be green on
 
 ## Offline source acquisition
 
-A successful Repo Audit run on a same-repository pull request or manual
-workflow dispatch exports `igentic-offline-source-<source SHA>` for seven days.
+A successful Repo Audit run on a same-repository pull request exports
+`igentic-offline-source-<run ID>` for seven days. The archive manifest identifies
+the exact PR head SHA. Manual dispatch is disabled so this artifact cannot be
+created from an arbitrary selected branch.
 The inner `source.zip` contains only the tracked tree of the exact PR head
-(or selected dispatch commit), not the synthetic PR merge ref, local build
-products, untracked data or Git history. It is not a content/privacy scanner:
+(not the synthetic PR merge ref), local build products, untracked data or Git
+history. It is not a content/privacy scanner:
 tracked files must already satisfy the public repository policy. The exporter checks
 all archived paths, blob hashes and executable modes against Git before upload;
 unsupported symlinks, submodules and export-filtered files fail closed.

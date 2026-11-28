@@ -2,7 +2,6 @@ name: Repo Audit
 
 on:
   pull_request:
-  workflow_dispatch:
   schedule:
     - cron: "23 4 * * 1"
 
@@ -58,6 +57,9 @@ jobs:
 
       - name: Test local Shortcut factory contracts
         run: python3 -m unittest discover -s scripts/shortcuts -p 'test_*.py' -v
+
+      - name: Test workflow dispatch privilege boundaries
+        run: python3 scripts/test_untrusted_workflow_dispatch.py -v
 
       - name: Test offline package restore and independent decision baseline
         run: |
@@ -150,9 +152,9 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Export verified tracked source for offline contributors
-        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         env:
-          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
@@ -161,10 +163,10 @@ jobs:
           python3 scripts/export_offline_source.py --source "$SOURCE_SHA" --output "$RUNNER_TEMP/igentic-offline-source"
 
       - name: Upload verified offline source archive
-        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         uses: ./.github/actions/pinned-upload-artifact
         with:
-          name: igentic-offline-source-${{ github.event.pull_request.head.sha || github.sha }}
+          name: igentic-offline-source-${{ github.run_id }}
           path: ${{ runner.temp }}/igentic-offline-source/
           compression-level: '0'
           retention-days: '7'
