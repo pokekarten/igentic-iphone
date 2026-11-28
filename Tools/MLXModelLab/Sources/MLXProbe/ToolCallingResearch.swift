@@ -2,9 +2,6 @@ import Foundation
 import AgentCore
 import MLXLLM
 import MLXLMCommon
-import MLXHuggingFace
-import Tokenizers
-import HuggingFace
 
 /// Research-only, synthetic tool declarations. No dispatcher or executable tools.
 public enum ToolCallingResearch {
@@ -49,7 +46,7 @@ public enum ToolCallingResearch {
             case .qwen35: admission = PinnedMLXSnapshot.verifyQwen35Research(directory: modelDirectory)
             }
             guard case .success = admission else { return "\(prefix)=integrityRejected; actionsExecuted=0" }
-            let model = try await LLMModelFactory.shared.loadContainer(from: modelDirectory, using: #huggingFaceTokenizerLoader())
+            let model = try await LLMModelFactory.shared.loadContainer(from: modelDirectory, using: LabLocalTokenizerLoader())
             var exact = 0, rejected = 0, capped = 0
             for (index, fixture) in fixtures.enumerated() {
                 let session = ChatSession(model, instructions: "Select exactly one declared function matching the request. Do not invent arguments.",

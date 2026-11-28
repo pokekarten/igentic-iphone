@@ -5,9 +5,6 @@ import os
 import MLX
 import MLXLLM
 import MLXLMCommon
-import MLXHuggingFace
-import Tokenizers
-import HuggingFace
 import AgentCore
 
 /// Short matched semantic workload, not equal generated-token counts or thermal endurance.
@@ -110,7 +107,7 @@ public enum ResourcePilot {
         var status = "completed"
         Memory.peakMemory = 0
         do {
-            let model = try await LLMModelFactory.shared.loadContainer(from: modelDirectory, using: #huggingFaceTokenizerLoader())
+            let model = try await LLMModelFactory.shared.loadContainer(from: modelDirectory, using: LabLocalTokenizerLoader())
             let s = sample(); loaded = s; endpoints.append(s)
             loadMs = Int((ProcessInfo.processInfo.systemUptime-start)*1000)
             for prompt in prompts {

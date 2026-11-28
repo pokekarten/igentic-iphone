@@ -3,9 +3,6 @@ import FoundationModels
 import AgentCore
 import MLXLLM
 import MLXLMCommon
-import MLXHuggingFace
-import Tokenizers
-import HuggingFace
 
 /// Independent closed-answer reasoning smoke. Original synthetic inputs; no tools.
 public enum ReasoningPilot {
@@ -56,7 +53,7 @@ public enum ReasoningPilot {
             if (candidate == .qwen2b || candidate == .qwen3text4b) && !LargeModelPreflight.canLoad(weightBytes: candidate == .qwen2b ? 1_722_271_785 : 2_263_022_417) {
                 return "\(prefix)=memoryOrThermalBlocked; actionsExecuted=0"
             }
-            let model = try await LLMModelFactory.shared.loadContainer(from: modelDirectory, using: #huggingFaceTokenizerLoader())
+            let model = try await LLMModelFactory.shared.loadContainer(from: modelDirectory, using: LabLocalTokenizerLoader())
             var exact = 0, capped = 0, completed = 0
             var resourceStopped = false
             for (index, fixture) in fixtures.enumerated() {

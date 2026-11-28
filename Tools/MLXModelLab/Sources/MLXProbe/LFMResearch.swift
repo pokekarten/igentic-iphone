@@ -2,9 +2,6 @@ import Foundation
 import AgentCore
 import MLXLLM
 import MLXLMCommon
-import MLXHuggingFace
-import Tokenizers
-import HuggingFace
 
 /// Research-only classifier benchmark. No tool dispatch or journal mutation.
 public enum LFMResearch {
@@ -36,7 +33,7 @@ public enum LFMResearch {
             guard case .success = PinnedMLXSnapshot.verifyMiniCPM5Research(directory: modelDirectory) else {
                 return "MINICPM5_DEV=integrityRejected; actionsExecuted=0"
             }
-            let model = try await LLMModelFactory.shared.loadContainer(from: modelDirectory, using: #huggingFaceTokenizerLoader())
+            let model = try await LLMModelFactory.shared.loadContainer(from: modelDirectory, using: LabLocalTokenizerLoader())
             var passed = 0, capped = 0
             for (index, fixture) in fixtures.prefix(6).enumerated() {
                 let instructions = fixture.german
@@ -94,7 +91,7 @@ public enum LFMResearch {
             }
             print("\(prefix)_INTEGRITY=verified; files=\(receipt.fileCount); bytes=\(receipt.totalBytes)")
             let start = ProcessInfo.processInfo.systemUptime
-            let model = try await LLMModelFactory.shared.loadContainer(from: modelDirectory, using: #huggingFaceTokenizerLoader())
+            let model = try await LLMModelFactory.shared.loadContainer(from: modelDirectory, using: LabLocalTokenizerLoader())
             print("\(prefix)_LOAD=completed; milliseconds=\(Int((ProcessInfo.processInfo.systemUptime-start)*1000))")
             var passed = 0
             var holdout = 0
