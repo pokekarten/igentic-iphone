@@ -101,3 +101,8 @@ Der MLX Preview Build kompilierte den MLX Stack lokal und benötigte mehrere Min
 ### MLX-Preview Qwen-Gate – physischer Folgetest
 
 Nach dem obigen Bericht wurde die MLX-Preview erneut sichtbar über Xcode Device Hub bedient. „Installiertes Artefakt erneut prüfen“ zeigte auf dem physischen Gerät „Kein Modell im App-Speicher vorhanden.“ Der Qwen-Diagnoseknopf wurde einmal ausgelöst; die App meldete „Lokale Diagnose nicht bestätigt. Prüfe Modell, Ressourcen und Auftragsstatus.“ Es startete keine Inferenz und kein Download. Dieser kontrollierte Block ist ein **PASS für das fehlendes-Modell-Sicherheitsverhalten**, kein Nachweis einer Qwen-Installation oder -Inferenz. App-Daten, Bundle-Trennung und Modell-Lab blieben erhalten.
+
+
+### Qwen-Preview: kontrollierte Ablehnung ohne Modell
+
+Die vorherige Qwen-Diagnoseaktion erzeugte in der physischen MLX-Preview die Meldung „Lokale Diagnose nicht bestätigt. Prüfe Modell, Ressourcen und Auftragsstatus.“ Es folgte kein Download und keine Inferenz. Diese UI-Beobachtung ergänzt den bestätigten Zustand „Kein Modell im App-Speicher vorhanden.“ Der freie Gerätespeicher wurde nicht zuverlässig ausgelesen; daher wurde kein Modellordner übertragen/importiert. Status: **PASS** für die sichere Ablehnung, **NOT_TESTED** für Gerätespeicher, Import und Qwen-Inferenz.
