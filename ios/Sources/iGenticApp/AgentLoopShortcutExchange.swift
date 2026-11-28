@@ -100,7 +100,7 @@ public final class AgentLoopShortcutExchangeStore {
         defer { Self.activeMutationPaths.remove(lockPath) }
 
         #if canImport(Darwin) || canImport(Glibc)
-        let fd = open(lockPath, O_RDWR | O_CREAT | O_NOFOLLOW, 0o600)
+        let fd = open(lockPath, O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw AgentLoopExchangeError.exchangeBusy }
         defer { _ = close(fd) }
         var metadata = stat()
@@ -258,7 +258,8 @@ public final class AgentLoopShortcutExchangeStore {
                   exchange.id == expectedID else {
                 throw AgentLoopExchangeError.mismatchedTaskID
             }
-            let age = clock().timeIntervalSince(exchange.createdAt)
+            let receivedAt = clock()
+            let age = receivedAt.timeIntervalSince(exchange.createdAt)
             guard age >= 0, age <= Self.expiration else {
                 throw AgentLoopExchangeError.expired
             }
@@ -266,7 +267,7 @@ public final class AgentLoopShortcutExchangeStore {
                 throw AgentLoopExchangeError.alreadyAnswered
             }
             exchange.answer = trimmed
-            exchange.answeredAt = clock()
+            exchange.answeredAt = receivedAt
             try save(exchange)
             return "iGentic: KI-Antwort lokal übernommen. Keine iPhone-Aktion ausgeführt. Bitte in iGentic Agent prüfen."
         }
@@ -280,7 +281,7 @@ public final class AgentLoopShortcutExchangeStore {
         // and subsequently calling Data(contentsOf:) would follow a symlink
         // or race with a replaced filesystem entry.
         let fd = fileURL.path.withCString {
-            open($0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+            open($0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         }
         guard fd >= 0 else {
             if errno == ENOENT { return nil }
@@ -306,7 +307,11 @@ public final class AgentLoopShortcutExchangeStore {
         } catch {
             throw AgentLoopExchangeError.invalidStoredExchange
         }
-        guard bytes.count <= 16_384,
+        var after = stat()
+        guard fstat(fd, &after) == 0,
+              after.st_nlink == 1, (after.st_mode & 0o077) == 0,
+              after.st_uid == geteuid(), after.st_size == metadata.st_size,
+              bytes.count <= 16_384,
               bytes.count == Int(metadata.st_size) else {
             throw AgentLoopExchangeError.invalidStoredExchange
         }
@@ -318,6 +323,12 @@ public final class AgentLoopShortcutExchangeStore {
               state.task.utf8.count <= Self.maximumTaskBytes,
               !state.task.isEmpty,
               !containsUnsafeControl(state.task),
+              !SensitiveDataDetector().detect(in: state.task).hasFindings,
+              state.createdAt.timeIntervalSinceReferenceDate.isFinite,
+              state.answeredAt.map({
+                  let age = $0.timeIntervalSince(state.createdAt)
+                  return age >= 0 && age <= Self.expiration
+              }) ?? true,
               state.answer.map({ $0.utf8.count <= Self.maximumAnswerBytes
                   && !$0.isEmpty && !containsUnsafeControl($0) }) ?? true,
               (state.answer == nil) == (state.answeredAt == nil)
@@ -340,21 +351,31 @@ public final class AgentLoopShortcutExchangeStore {
             attributes: [.posixPermissions: 0o700]
         )
         let bytes = try JSONEncoder().encode(exchange)
-        try bytes.write(to: fileURL, options: [.atomic])
-        try FileManager.default.setAttributes(
-            [.posixPermissions: 0o600], ofItemAtPath: fileURL.path
-        )
+        guard bytes.count <= 16_384 else { throw AgentLoopExchangeError.invalidStoredExchange }
+        // Stage privately on the same filesystem. Set permissions and iOS
+        // protection before publication. A failed preparation must preserve
+        // the prior pending task; no throwing operation follows publication.
+        let staging = directory.appendingPathComponent(".exchange-stage-" + UUID().uuidString,
+                                                       isDirectory: true)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: staging) }
+        let candidate = staging.appendingPathComponent("exchange.json")
         #if os(iOS)
-        try FileManager.default.setAttributes(
-            [.protectionKey: FileProtectionType.complete], ofItemAtPath: fileURL.path
-        )
+        try bytes.write(to: candidate, options: [.withoutOverwriting, .completeFileProtection])
+        #else
+        try bytes.write(to: candidate, options: .withoutOverwriting)
         #endif
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: candidate.path)
+        guard rename(candidate.path, fileURL.path) == 0 else {
+            throw AgentLoopExchangeError.invalidStoredExchange
+        }
     }
 
     private func containsUnsafeControl(_ text: String) -> Bool {
         text.unicodeScalars.contains {
             ($0.value < 32 && $0.value != 9 && $0.value != 10)
-                || $0.value == 127
+                || (127...159).contains($0.value)
         }
     }
 }
