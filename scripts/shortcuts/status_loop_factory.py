@@ -141,6 +141,21 @@ def workflow(metadata, bundle, team):
     }
 
 
+def status_loop_result_workflow(metadata, bundle, team):
+    """Optional display candidate; keep the existing five-action workflow intact.
+
+    Display only the final completion value, not the intermediate observation.
+    The explicit Show Result action still requires native import/display testing.
+    """
+    candidate = workflow(metadata, bundle, team)
+    candidate["WFWorkflowName"] = NAME + " mit Ergebnis"
+    actions = candidate["WFWorkflowActions"]
+    finish = actions[-1]["WFWorkflowActionParameters"]
+    actions.append(action("is.workflow.actions.showresult",
+                          Text=text_token(finish["UUID"], finish["AppIntentDescriptor"]["Name"])))
+    return candidate
+
+
 def agent_result_workflow(metadata, bundle, team):
     """Separate fixed local agent + Show Result candidate; no automatic import."""
     check_metadata(metadata, AGENT_EXPECTED)
@@ -205,8 +220,9 @@ def main():
     source.add_argument("--metadata", type=Path, help="Preflight only")
     source.add_argument("--app", type=Path, help="Signed local iGentic .app")
     parser.add_argument("--output", type=Path, help="New unsigned .shortcut candidate")
-    parser.add_argument("--kind", choices=("status-loop", "agent-result"), default="status-loop",
-                        help="Separate diagnostic result candidate; status-loop is unchanged")
+    parser.add_argument("--kind", choices=("status-loop", "status-loop-result", "agent-result"),
+                        default="status-loop",
+                        help="Optional explicit result candidates; default status-loop is unchanged")
     args = parser.parse_args()
     if args.output and (not args.app or args.output.suffix != ".shortcut"):
         parser.error("--output requires --app and a .shortcut filename")
@@ -217,7 +233,8 @@ def main():
         check_metadata(metadata, contracts)
         if args.output:
             bundle, team = app_identity(args.app)
-            builder = agent_result_workflow if args.kind == "agent-result" else workflow
+            builder = {"status-loop": workflow, "status-loop-result": status_loop_result_workflow,
+                       "agent-result": agent_result_workflow}[args.kind]
             data = plistlib.dumps(builder(metadata, bundle, team), fmt=plistlib.FMT_BINARY)
             write_private_candidate(args.output, data)
         print(json.dumps({"metadataReady": True, "candidateCreated": bool(args.output),

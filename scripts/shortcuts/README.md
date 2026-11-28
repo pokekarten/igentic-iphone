@@ -37,3 +37,30 @@ A separate manually authored candidate completed a physical diagnostic journal,
 but visible result text was not independently confirmed. These fixtures
 validate serialization, not system display. Do not retry an uncertain run,
 automatically sign/import this candidate, or treat a journal as display proof.
+
+## Optional two-step status completion display
+
+The default five-action candidate ends with a String-valued Advance intent,
+not an explicit display action. A finished journal or returned String does
+not guarantee that the owner saw it. Keep the existing signed five-action
+candidate and Setup Manager unchanged for the first physical import/run.
+If the completion value is not visible, do not repeat an uncertain task.
+First inspect its persisted state independently.
+
+For a subsequent explicitly authorized test, generate a separately named
+unsigned candidate from the signed app using `--kind status-loop-result`:
+
+```bash
+python3 scripts/shortcuts/status_loop_factory.py --kind status-loop-result \
+  --app /path/to/iGentic.app --output /local/private/iGentic-status-result-unsigned.shortcut
+```
+
+This opt-in candidate preserves the original five actions and appends Show
+Result bound via `WFTextTokenString` to the **final** Advance output UUID.
+The two-step final result contains the correlation ID, `stage=finished`,
+`localStatusRead=true`, `remoteActionExecuted=false`, `ownerApproved=false`,
+and schema 1; it omits the intermediate status observation and next prompt.
+The display action requests local presentation only, not another native
+read or external transfer. Its plist encoding and output visibility still
+need Apple signing, supported import and physical verification. The local
+Setup Manager does not prepare or publish this optional variant.

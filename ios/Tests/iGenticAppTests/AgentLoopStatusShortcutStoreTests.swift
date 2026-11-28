@@ -199,9 +199,20 @@ final class AgentLoopStatusShortcutStoreTests: XCTestCase {
                 taskID: id, modelReply: #"{"action":"finish"}"#,
                 statusReader: { reads += 1; return demoShortcutsStatus() }
             ))
+            // The optional Show Result action consumes only this final value.
+            // Correlation and the privacy boundary must survive serialization.
+            XCTAssertEqual(Set(finish.keys), Set(["schema", "taskId", "stage",
+                "localStatusRead", "remoteActionExecuted", "ownerApproved"]))
+            XCTAssertEqual(finish["schema"] as? Int, 1)
+            XCTAssertEqual(finish["taskId"] as? String, id)
             XCTAssertEqual(finish["stage"] as? String, "finished")
+            XCTAssertEqual(finish["localStatusRead"] as? Bool, true)
             XCTAssertEqual(finish["remoteActionExecuted"] as? Bool, false)
+            XCTAssertEqual(finish["ownerApproved"] as? Bool, false)
             XCTAssertNil(finish["observation"])
+            XCTAssertNil(finish["nextPrompt"])
+            XCTAssertEqual(try thirdStore.snapshotForOwner()?.taskID, id)
+            XCTAssertEqual(try thirdStore.stageForOwner(), .finished)
             XCTAssertEqual(reads, 1)
             XCTAssertThrowsError(try thirdStore.advance(
                 taskID: id, modelReply: #"{"action":"status.read"}"#,

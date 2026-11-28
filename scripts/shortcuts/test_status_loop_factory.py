@@ -4,6 +4,10 @@ import tempfile
 from pathlib import Path
 import plistlib
 import unittest
+import json
+import sys
+from unittest.mock import patch
+import status_loop_factory as factory
 from status_loop_factory import ADVANCE, START, check_metadata, workflow, write_private_candidate, AGENT, agent_result_workflow, attachment_token, text_token
 
 
@@ -65,11 +69,56 @@ class FactoryTests(unittest.TestCase):
         self.assertEqual(p[3]["modelReply"], '{"action":"status.read"}')
         self.assertEqual(p[4]["modelReply"], '{"action":"finish"}')
         self.assertIs(p[3]["finishAfterRead"], False)
+        self.assertIs(p[4]["finishAfterRead"], False)
+        self.assertEqual(len({entry["UUID"] for entry in p}), 5)
+        self.assertEqual(p[1]["WFInput"], attachment_token(p[0]["UUID"], "iGentic Status-Loop starten"))
+        self.assertEqual(p[2]["WFInput"], attachment_token(p[1]["UUID"], "Dictionary"))
+        self.assertEqual(p[2]["WFGetDictionaryValueType"], "Value")
+        self.assertEqual(p[2]["CustomOutputName"], "Auftrags-ID")
         self.assertEqual([a["WFWorkflowActionIdentifier"] for a in actions],
                          ["example.test."+START, "is.workflow.actions.detect.dictionary",
                           "is.workflow.actions.getvalueforkey", "example.test."+ADVANCE,
                           "example.test."+ADVANCE])
         self.assertEqual(result, workflow(fixture(), "example.test", "AAAAAAAAAA"))
+
+    def test_optional_visible_status_result_uses_final_output_only(self):
+        metadata = fixture()
+        original = workflow(metadata, "example.test", "AAAAAAAAAA")
+        candidate = factory.status_loop_result_workflow(metadata, "example.test", "AAAAAAAAAA")
+        restored = plistlib.loads(plistlib.dumps(candidate, fmt=plistlib.FMT_BINARY))
+        actions = restored["WFWorkflowActions"]
+        self.assertNotEqual(candidate["WFWorkflowName"], original["WFWorkflowName"])
+        self.assertEqual(actions[:5], original["WFWorkflowActions"])
+        self.assertEqual(len(actions), 6)
+        self.assertEqual(actions[5]["WFWorkflowActionIdentifier"], "is.workflow.actions.showresult")
+        finish = actions[4]["WFWorkflowActionParameters"]
+        self.assertEqual(actions[5]["WFWorkflowActionParameters"], {"Text": {
+            "WFSerializationType": "WFTextTokenString", "Value": {
+                "string": "\uFFFC", "attachmentsByRange": {"{0, 1}": {
+                    "Type": "ActionOutput", "OutputUUID": finish["UUID"],
+                    "OutputName": "iGentic Status-Loop fortsetzen"}}}}})
+        self.assertEqual(candidate, factory.status_loop_result_workflow(metadata, "example.test", "AAAAAAAAAA"))
+        self.assertEqual(workflow(metadata, "example.test", "AAAAAAAAAA"), original)
+        with self.assertRaises(ValueError):
+            factory.status_loop_result_workflow({}, "example.test", "AAAAAAAAAA")
+
+    def test_visible_variant_cli_selects_only_explicit_kind(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app = Path(directory) / "fixture.app"
+            meta = app / "Metadata.appintents" / "extract.actionsdata"
+            meta.parent.mkdir(parents=True)
+            meta.write_text(json.dumps(fixture()))
+            for kind, expected in (("status-loop", 5), ("status-loop-result", 6)):
+                output = Path(directory) / (kind + ".shortcut")
+                argv = ["factory", "--app", str(app), "--output", str(output), "--kind", kind]
+                with patch.object(sys, "argv", argv), patch.object(factory, "app_identity", return_value=("example.test", "AAAAAAAAAA")), patch("builtins.print") as printed:
+                    self.assertEqual(factory.main(), 0)
+                data = plistlib.loads(output.read_bytes())
+                self.assertEqual(len(data["WFWorkflowActions"]), expected)
+                report = json.loads(printed.call_args.args[0])
+                self.assertFalse(report["signed"])
+                self.assertFalse(report["imported"])
+                self.assertFalse(report["physicalVerified"])
 
     def test_agent_result_uses_text_slot_and_exact_source_uuid(self):
         data = {"actions": {AGENT: {"identifier": AGENT, "isDiscoverable": True,
