@@ -67,21 +67,31 @@ public struct LocalWorkspaceStore {
         try validateName(name)
         try ensureDirectory()
         let url = fileURL(name)
-        guard fileManager.fileExists(atPath: url.path) else {
-            // A dangling symbolic link must not be treated as a new writable file.
-            if (try? fileManager.destinationOfSymbolicLink(atPath: url.path)) != nil {
-                throw LocalWorkspaceError.unsafeEntry
-            }
-            return nil
+        // Validate and read the same opened inode. Nonblocking open prevents
+        // a FIFO from hanging, and O_NOFOLLOW rejects even dangling symlinks.
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else {
+            if errno == ENOENT { return nil }
+            throw LocalWorkspaceError.unsafeEntry
         }
-        try requireRegularFile(url)
-        let attributes = try fileManager.attributesOfItem(atPath: url.path)
-        guard let size = attributes[.size] as? NSNumber,
-              size.intValue <= Self.maximumTextBytes
+        defer { _ = close(fd) }
+        var before = stat()
+        guard fstat(fd, &before) == 0,
+              before.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+              before.st_nlink == 1,
+              (0...Int64(Self.maximumTextBytes)).contains(Int64(before.st_size))
         else { throw LocalWorkspaceError.unsafeEntry }
-        let bytes = try Data(contentsOf: url)
-        guard bytes.count <= Self.maximumTextBytes,
-              let content = String(data: bytes, encoding: .utf8),
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+        let bytes: Data
+        do { bytes = try handle.read(upToCount: Self.maximumTextBytes + 1) ?? Data() }
+        catch { throw LocalWorkspaceError.unsafeEntry }
+        var after = stat()
+        guard fstat(fd, &after) == 0, after.st_nlink == 1,
+              before.st_size == after.st_size, bytes.count == Int(before.st_size),
+              bytes.count <= Self.maximumTextBytes,
+              // Unlike Foundation's String(data:encoding:), this strict
+              // decoder preserves a leading UTF-8 BOM for stale-preview checks.
+              let content = String(validating: bytes, as: UTF8.self),
               isAllowedText(content)
         else { throw LocalWorkspaceError.unsafeEntry }
         return content
@@ -179,7 +189,9 @@ public struct LocalWorkspaceStore {
 
     private func isAllowedText(_ text: String) -> Bool {
         text.unicodeScalars.allSatisfy {
-            $0.value >= 32 || $0.value == 9 || $0.value == 10 || $0.value == 13
-        } && !text.unicodeScalars.contains { $0.value == 127 }
+            let value = $0.value
+            return value == 9 || value == 10 || value == 13 ||
+                (value >= 32 && !(127...159).contains(value))
+        }
     }
 }
