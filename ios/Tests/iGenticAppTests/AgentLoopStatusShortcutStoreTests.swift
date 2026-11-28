@@ -504,6 +504,56 @@ final class AgentLoopStatusShortcutStoreTests: XCTestCase {
         }
     }
 
+    func testUnsafeLockInodesAndFIFOJournalFailClosed() async throws {
+        try await MainActor.run {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let path = dir.appendingPathComponent("journal.json")
+            let lock = dir.appendingPathComponent("shortcuts-status-loop-v1.lock")
+            let store = AgentLoopStatusShortcutStore(fileURL: path)
+            _ = try store.begin()
+            let initial = try Data(contentsOf: path)
+            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: lock.path)
+            XCTAssertThrowsError(try store.snapshotForOwner()) {
+                XCTAssertEqual($0 as? AgentLoopStatusShortcutError, .busy)
+            }
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: lock.path)
+            let alias = dir.appendingPathComponent("lock-alias")
+            try FileManager.default.linkItem(at: lock, to: alias)
+            XCTAssertThrowsError(try store.snapshotForOwner()) {
+                XCTAssertEqual($0 as? AgentLoopStatusShortcutError, .busy)
+            }
+            try FileManager.default.removeItem(at: alias)
+            try FileManager.default.removeItem(at: lock)
+            XCTAssertEqual(mkfifo(lock.path, 0o600), 0)
+            XCTAssertThrowsError(try store.snapshotForOwner()) {
+                XCTAssertEqual($0 as? AgentLoopStatusShortcutError, .busy)
+            }
+            XCTAssertEqual(try Data(contentsOf: path), initial)
+            try FileManager.default.removeItem(at: lock)
+            try FileManager.default.removeItem(at: path)
+            XCTAssertEqual(mkfifo(path.path, 0o600), 0)
+            XCTAssertThrowsError(try store.snapshotForOwner()) {
+                XCTAssertEqual($0 as? AgentLoopStatusShortcutError, .invalidStoredTask)
+            }
+        }
+    }
+
+    func testStatusCheckpointPublicationIsPrivateAndLeavesNoStagingFile() async throws {
+        try await MainActor.run {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let path = dir.appendingPathComponent("journal.json")
+            let store = AgentLoopStatusShortcutStore(fileURL: path)
+            _ = try store.runDeterministicStatusLoop(statusReader: demoShortcutsStatus)
+            XCTAssertEqual(try store.stageForOwner(), .finished)
+            let attrs = try FileManager.default.attributesOfItem(atPath: path.path)
+            XCTAssertEqual((attrs[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+            let names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+            XCTAssertFalse(names.contains { $0.hasPrefix(".status-stage-") })
+        }
+    }
+
     func testCorruptOrSymlinkedJournalAndBusyClaimFailClosed() async throws {
         try await MainActor.run {
             let dir = FileManager.default.temporaryDirectory
