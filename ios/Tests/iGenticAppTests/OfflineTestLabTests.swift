@@ -1,5 +1,10 @@
 import Foundation
 import XCTest
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 @testable import iGenticApp
 
 final class OfflineTestLabTests: XCTestCase {
@@ -47,5 +52,33 @@ final class OfflineTestLabTests: XCTestCase {
         let report = try await OfflineTestLab.run()
         XCTAssertThrowsError(try OfflineTestHistory(url: url).append(report))
         XCTAssertEqual(try Data(contentsOf: url), original)
+    }
+}
+
+extension OfflineTestLabTests {
+    @MainActor
+    func testUnsafeHistoryEntriesAreRejectedWithoutReadingOrReplacing() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        let url = root.appendingPathComponent("history.json")
+        let outside = root.appendingPathComponent("outside.json")
+        let report = try await OfflineTestLab.run()
+        let original = try OfflineTestHistory.encode([report])
+        try original.write(to: outside)
+        let store = OfflineTestHistory(url: url)
+        for kind in 0..<4 {
+            switch kind {
+            case 0: try FileManager.default.createSymbolicLink(at: url, withDestinationURL: outside)
+            case 1: try FileManager.default.linkItem(at: outside, to: url)
+            case 2: XCTAssertEqual(mkfifo(url.path, 0o600), 0)
+            default: try Data(repeating: 65, count: 65_537).write(to: url)
+            }
+            XCTAssertThrowsError(try store.load())
+            XCTAssertThrowsError(try store.append(report))
+            try FileManager.default.removeItem(at: url)
+            XCTAssertEqual(try Data(contentsOf: outside), original)
+        }
+        XCTAssertTrue(try store.load().isEmpty)
     }
 }

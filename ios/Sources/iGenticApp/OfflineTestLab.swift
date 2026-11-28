@@ -1,5 +1,10 @@
 import Foundation
 import AgentCore
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 /// Repeatable first-party self-tests. Reports deliberately contain no prompts,
 /// notes, observations, model output, paths, identifiers of devices or errors.
@@ -117,11 +122,20 @@ struct OfflineTestHistory {
         .appendingPathComponent("iGentic/OfflineTestLab/history-v1.json")) { self.url = url }
 
     func load() throws -> [OfflineTestLab.Report] {
-        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else {
+            if errno == ENOENT { return [] }
+            throw Failure.invalid
+        }
+        defer { _ = close(fd) }
+        var before = stat()
+        guard fstat(fd, &before) == 0, before.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+              before.st_nlink == 1, (0...65_536).contains(Int64(before.st_size)) else { throw Failure.invalid }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
         let data = try handle.read(upToCount: 65_537) ?? Data()
-        guard data.count <= 65_536 else { throw Failure.invalid }
+        var after = stat()
+        guard fstat(fd, &after) == 0, after.st_nlink == 1,
+              after.st_size == before.st_size, data.count == Int(before.st_size) else { throw Failure.invalid }
         let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
         let reports = try decoder.decode([OfflineTestLab.Report].self, from: data)
         guard reports.count <= Self.limit, reports.allSatisfy(\.valid),
