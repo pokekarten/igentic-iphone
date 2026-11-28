@@ -21,6 +21,7 @@ public enum LocalWorkspaceError: Error, Equatable {
     case unsafeEntry
     case stalePreview
     case confirmationRequired
+    case workspaceCapacityExceeded
 }
 
 extension LocalWorkspaceError: LocalizedError {
@@ -31,12 +32,14 @@ extension LocalWorkspaceError: LocalizedError {
         case .unsafeEntry: "Unsicherer oder nicht lesbarer Eintrag. Keine Änderung."
         case .stalePreview: "Notiz wurde seit der Vorschau verändert. Bitte erneut prüfen."
         case .confirmationRequired: "Zum Speichern ist eine ausdrückliche Bestätigung nötig."
+        case .workspaceCapacityExceeded: "Der lokale Arbeitsbereich ist voll. Vorhandene Notizen bleiben erhalten."
         }
     }
 }
 
 public struct LocalWorkspaceStore {
     public static let maximumTextBytes = 8192
+    private static let maximumDirectoryEntries = 128
     private let directory: URL
     private let fileManager = FileManager.default
 
@@ -67,6 +70,10 @@ public struct LocalWorkspaceStore {
     /// ignored files and staging directories); never descend into subdirectories.
     /// Existing listNames semantics are unchanged for other callers.
     func searchNames() throws -> [String] {
+        try scanForSearch().names
+    }
+
+    private func scanForSearch() throws -> (names: [String], visited: Int) {
         try ensureDirectory()
         var failed = false
         guard let entries = fileManager.enumerator(at: directory,
@@ -79,7 +86,7 @@ public struct LocalWorkspaceStore {
         var names: [String] = []
         for case let url as URL in entries {
             visited += 1
-            guard visited <= 128 else { throw LocalWorkspaceSearch.Failure.invalidScope }
+            guard visited <= Self.maximumDirectoryEntries else { throw LocalWorkspaceSearch.Failure.invalidScope }
             guard url.pathExtension == "txt" else { continue }
             guard names.count < LocalWorkspaceSearch.maximumNotes else {
                 throw LocalWorkspaceSearch.Failure.invalidScope
@@ -90,7 +97,7 @@ public struct LocalWorkspaceStore {
             names.append(name)
         }
         guard !failed else { throw LocalWorkspaceError.unsafeEntry }
-        return names.sorted()
+        return (names.sorted(), visited)
     }
 
     public func read(name: String) throws -> String? {
@@ -151,6 +158,15 @@ public struct LocalWorkspaceStore {
         let current = try read(name: preview.name)
         guard current.map({ Data($0.utf8) }) == preview.previous.map({ Data($0.utf8) }) else {
             throw LocalWorkspaceError.stalePreview
+        }
+        // A newly saved note must not make the bounded local search unusable.
+        // Existing notes remain editable at capacity. No implicit eviction.
+        if current == nil {
+            let inventory = try scanForSearch()
+            guard inventory.names.count < LocalWorkspaceSearch.maximumNotes,
+                  inventory.visited < Self.maximumDirectoryEntries else {
+                throw LocalWorkspaceError.workspaceCapacityExceeded
+            }
         }
         // Stage in a private directory on the same filesystem. Set protection
         // before publication, so failure cannot replace the previous note.

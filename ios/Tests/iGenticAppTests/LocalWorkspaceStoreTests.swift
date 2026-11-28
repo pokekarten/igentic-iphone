@@ -134,3 +134,40 @@ final class LocalWorkspaceStoreTests: XCTestCase {
         }
     }
 }
+
+extension LocalWorkspaceStoreTests {
+    func testCreatingNoteCannotExceedSearchCapacity() throws {
+        try withStore { store, dir in
+            _ = try store.listNames()
+            for i in 0..<LocalWorkspaceSearch.maximumNotes {
+                try Data("fixture".utf8).write(to: dir.appendingPathComponent("note\(i).txt"))
+            }
+            let extra = try store.preview(name: "extra", text: "fixture")
+            XCTAssertThrowsError(try store.apply(extra, confirmedByOwner: true)) {
+                XCTAssertEqual($0 as? LocalWorkspaceError, .workspaceCapacityExceeded)
+            }
+            XCTAssertNil(try store.read(name: "extra"))
+            try store.apply(try store.preview(name: "note0", text: "updated"), confirmedByOwner: true)
+            XCTAssertEqual(try store.read(name: "note0"), "updated")
+            XCTAssertEqual(try store.searchNames().count, LocalWorkspaceSearch.maximumNotes)
+        }
+    }
+
+    func testCreatingNoteCannotExceedDirectorySearchCapacity() throws {
+        try withStore { store, dir in
+            _ = try store.listNames()
+            for i in 0..<127 {
+                try Data().write(to: dir.appendingPathComponent("fixture\(i).ignored"))
+            }
+            try store.apply(try store.preview(name: "last", text: "fixture"), confirmedByOwner: true)
+            let extra = try store.preview(name: "extra", text: "fixture")
+            XCTAssertThrowsError(try store.apply(extra, confirmedByOwner: true)) {
+                XCTAssertEqual($0 as? LocalWorkspaceError, .workspaceCapacityExceeded)
+            }
+            XCTAssertNil(try store.read(name: "extra"))
+            XCTAssertEqual(try store.searchNames(), ["last"])
+            try store.apply(try store.preview(name: "last", text: "updated"), confirmedByOwner: true)
+            XCTAssertEqual(try store.searchNames(), ["last"])
+        }
+    }
+}
