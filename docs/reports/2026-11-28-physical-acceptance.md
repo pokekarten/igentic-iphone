@@ -164,3 +164,11 @@ Live integration head `7ccdd09cf1502cd8b93adb2e806500101d04e00a`: native unsigne
 - Previously tested offline cache restore helper and its tests are preserved by combining disjoint Git histories. The new artifact was restored through an independent local verification script, not a new invocation of that helper. Current native CI remains in flight; no new branch or main merge.
 
 Physical recovery, signing, Qwen runtime and Siri/ChatGPT return remain unverified/blocked as described above. No model downloads, account changes, raw journals or personal data.
+
+### Linux follow-up — check deadline before native read
+
+- Reproduced an additional boundary case in the status shortcut store: an expiry, rollback or NaN after the durable read-attempt checkpoint but before native status reading still invoked the reader on the previous candidate. Six assertions failed. Added a deadline and nondecreasing-clock check immediately before native reading and compare the post-read age with that sample. The conservative persisted readAttempted state is retained; no journal format change or speculative replay.
+- Swift Linux 6.2.1: focused 22/22 status-store tests and whole supplied ZIP-based package suite 643/643 pass, repository structure pass. This is the original older ZIP plus targeted status-store and shortcut changes, not a clean build of the entire new integration tree. Both corrected Swift blob hashes match the GitHub commit 81bb18a5d5fadb4dae16cc8b8065f9b47e96f27b.
+- Restored the actual GitHub npm artifact 15277668092 through the exact prepared restore helper, with both helper/test blob hashes verified. All three restore regression methods pass; fresh offline npm ci installed 103 packages successfully. No network package downloads. This complements the prior 235 non-browser plugin tests; it is not a new whole plugin test run.
+- Direct GitHub source ZIP transfer from the local Linux container failed at DNS resolution. GitHub connector remains usable. A current complete ZIP would enable exact-candidate whole-tree local verification.
+- Live PR head at review: 7ccdd09cf1502cd8b93adb2e806500101d04e00a; check counts {"neutral":1,"success":16,"in_progress":2}. Simulator system acceptance and Swift CodeQL must not be inferred from earlier runs. No hardware run, signing changes, model downloads, journal editing or Main merge.
