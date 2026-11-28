@@ -19,6 +19,59 @@ private func jsonDictionary(_ text: String) throws -> [String: Any] {
 }
 
 final class AgentLoopStatusShortcutStoreTests: XCTestCase {
+    func testWrongShortcutIDRecoversThroughOwnerExpiryWithoutReplayingRead() async throws {
+        try await MainActor.run {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let file = dir.appendingPathComponent("journal.json")
+            let start = Date(timeIntervalSince1970: 1_800_000_000)
+            var now = start
+            let store = AgentLoopStatusShortcutStore(fileURL: file, clock: { now })
+            let oldID = try XCTUnwrap(jsonDictionary(store.begin())["taskId"] as? String)
+            let original = try Data(contentsOf: file)
+            var reads = 0
+            let reader = { reads += 1; return demoShortcutsStatus() }
+            XCTAssertThrowsError(try store.advance(taskID: UUID().uuidString.lowercased(),
+                modelReply: #"{"action":"status.read"}"#, statusReader: reader)) {
+                XCTAssertEqual($0 as? AgentLoopStatusShortcutError, .taskMismatch)
+            }
+            XCTAssertEqual(try Data(contentsOf: file), original)
+            XCTAssertEqual(try store.snapshotForOwner()?.stage, .awaitingStatus)
+            XCTAssertThrowsError(try store.begin()) {
+                XCTAssertEqual($0 as? AgentLoopStatusShortcutError, .existingPendingTask)
+            }
+            now = start.addingTimeInterval(AgentLoopStatusShortcutStore.ttl)
+            let reopened = AgentLoopStatusShortcutStore(fileURL: file, clock: { now })
+            let expired = try XCTUnwrap(reopened.snapshotForOwner())
+            XCTAssertEqual(expired.taskID, oldID)
+            XCTAssertEqual(expired.stage, .expired)
+            XCTAssertThrowsError(try reopened.advance(taskID: oldID,
+                modelReply: #"{"action":"status.read"}"#, statusReader: reader)) {
+                XCTAssertEqual($0 as? AgentLoopStatusShortcutError, .expired)
+            }
+            XCTAssertEqual(reads, 0)
+            let newID = try XCTUnwrap(jsonDictionary(reopened.begin())["taskId"] as? String)
+            XCTAssertNotEqual(newID, oldID)
+            XCTAssertThrowsError(try reopened.advance(taskID: oldID,
+                modelReply: #"{"action":"status.read"}"#, statusReader: reader)) {
+                XCTAssertEqual($0 as? AgentLoopStatusShortcutError, .taskMismatch)
+            }
+            XCTAssertEqual(reads, 0)
+            let result = try jsonDictionary(reopened.advance(taskID: newID,
+                modelReply: #"{"action":"status.read"}"#, statusReader: reader))
+            XCTAssertEqual(result["stage"] as? String, "awaitingFinish")
+            XCTAssertEqual(result["taskId"] as? String, newID)
+            XCTAssertEqual(reads, 1)
+            let finalStore = AgentLoopStatusShortcutStore(fileURL: file, clock: { now })
+            let finished = try jsonDictionary(finalStore.advance(taskID: newID,
+                modelReply: #"{"action":"finish"}"#, statusReader: reader))
+            XCTAssertEqual(finished["stage"] as? String, "finished")
+            XCTAssertEqual(finished["taskId"] as? String, newID)
+            XCTAssertEqual(reads, 1)
+            XCTAssertEqual(try finalStore.snapshotForOwner()?.stage, .finished)
+        }
+    }
+
     func testOwnerSnapshotCorrelatesTwoSerialStatusLoops() async throws {
         try await MainActor.run {
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
