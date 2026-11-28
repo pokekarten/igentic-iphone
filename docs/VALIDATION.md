@@ -34,6 +34,22 @@ Manual dispatch is disabled for this workflow; rerun the existing exact-ref CI r
 
 For a PR to be treated as merge-ready, the equivalent CI checks must be green on the PR head or PR merge ref. For `main` to be treated as clean, the same workflow must have a successful run on the current `main` commit.
 
+## Offline source acquisition
+
+A successful Repo Audit run on a same-repository pull request or manual
+workflow dispatch exports `igentic-offline-source-<source SHA>` for seven days.
+The inner `source.zip` contains only the tracked tree of the exact PR head
+(or selected dispatch commit), not the synthetic PR merge ref, local build
+products, untracked data, credentials or Git history. The exporter checks
+all archived paths, blob hashes and executable modes against Git before upload;
+unsupported symlinks, submodules and export-filtered files fail closed.
+`source-manifest.json` records the source commit, Git tree, file count and
+archive SHA-256. Verify the artifact digest from the reviewed GitHub run,
+then compare the manifest's commit/tree against GitHub and check the inner
+archive digest before extracting. An exported source archive is not a signed
+app, nor does it mean all CI checks for its source head passed. The separate
+npm artifact remains bound to its lockfile and platform.
+
 ## CI case coverage
 
 The case-classification workflow is:
