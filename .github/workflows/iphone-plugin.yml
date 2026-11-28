@@ -47,6 +47,15 @@ jobs:
           sha256sum -c "$out/package-lock.sha256"
           # npm ci removes the previous node_modules and must succeed without downloads.
           npm ci --offline --ignore-scripts --no-audit --no-fund --cache "$restored"
+      - name: Build native Swift policy for the MCP integration test
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          swift --version
+          swift build --product iGenticPluginPolicy --jobs 2 --scratch-path "$RUNNER_TEMP/igentic-plugin-swift"
+          policy="$(swift build --show-bin-path --scratch-path "$RUNNER_TEMP/igentic-plugin-swift")/iGenticPluginPolicy"
+          test -x "$policy"
+          printf 'IGENTIC_POLICY_TEST_PATH=%s\n' "$policy" >> "$GITHUB_ENV"
       - name: Rebuild UI and test protocol, faults and browser interactions
         working-directory: plugins/iphone-connect
         run: |
