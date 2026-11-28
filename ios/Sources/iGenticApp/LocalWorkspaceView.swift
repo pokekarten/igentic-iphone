@@ -8,11 +8,40 @@ public struct LocalWorkspaceView: View {
     @State private var draft = ""
     @State private var preview: LocalWorkspacePreview?
     @State private var feedback = "Keine Änderung ausgeführt."
+    @State private var query = ""
+    @State private var searchHits: [LocalWorkspaceSearch.Hit]?
+    @State private var searchStatus: String?
 
     public init() {}
 
     public var body: some View {
         Form {
+            Section("Lokales Wissen durchsuchen") {
+                TextField("Suchphrase", text: $query)
+                    .accessibilityIdentifier("igentic-workspace-search-query")
+                Button("Eigene Notizen durchsuchen") {
+                    searchHits = nil
+                    do {
+                        searchHits = try LocalWorkspaceSearch.search(query: query, store: store)
+                        searchStatus = "Lokale Suche abgeschlossen."
+                    } catch {
+                        searchStatus = "Suche nicht abgeschlossen. Prüfe Suchphrase (1–128 UTF-8-Bytes) und Notizen (höchstens 64, insgesamt 128 Verzeichniseinträge)."
+                    }
+                }
+                .accessibilityIdentifier("igentic-workspace-search-start")
+                if let searchStatus { Text(searchStatus).font(.footnote) }
+                if let searchHits {
+                    if searchHits.isEmpty { Text("Keine Treffer.") }
+                    ForEach(searchHits, id: \.name) { hit in
+                        VStack(alignment: .leading) {
+                            Text(hit.name)
+                            Text("\(hit.matchingLines) passende Zeilen").font(.caption)
+                        }
+                    }
+                }
+                Text("Nur bereits gespeicherte iGentic-Notizen. Treffer zeigen Dateinamen und Zeilenzahl; lade die gewünschte Notiz unten ausdrücklich. Keine KI, keine Cloud, kein automatisches Indexieren.")
+                    .font(.footnote)
+            }
             Section("Eigene Notiz") {
                 TextField("Name (ohne Dateiendung)", text: $name)
                     .textInputAutocapitalization(.never)
@@ -51,6 +80,7 @@ public struct LocalWorkspaceView: View {
                         do {
                             try store.apply(preview, confirmedByOwner: true)
                             feedback = "Nach ausdrücklichem Tippen lokal gespeichert."
+                            searchHits = nil; searchStatus = nil
                         } catch {
                             feedback = "Nicht gespeichert: \(error.localizedDescription)"
                         }
@@ -65,6 +95,7 @@ public struct LocalWorkspaceView: View {
             }
         }
         .navigationTitle("Lokaler Arbeitsbereich")
+        .onChange(of: query) { _, _ in searchHits = nil; searchStatus = nil }
         .onChange(of: name) { _, _ in preview = nil }
         .onChange(of: draft) { _, _ in preview = nil }
     }

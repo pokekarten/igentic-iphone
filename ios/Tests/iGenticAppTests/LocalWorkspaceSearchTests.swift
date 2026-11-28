@@ -1,0 +1,114 @@
+import Foundation
+import XCTest
+@testable import iGenticApp
+
+final class LocalWorkspaceSearchTests: XCTestCase {
+    func testCaseInsensitiveSearchIsStableAndReturnsMetadataOnly() throws {
+        let notes = ["z": "Zeder\nZEDER\nother", "a": "Raum Zeder", "b": "no match"]
+        var reads: [String] = []
+        let hits = try LocalWorkspaceSearch.search(query: " zeder ", list: { ["z", "b", "a"] }, read: {
+            reads.append($0); return notes[$0]
+        })
+        XCTAssertEqual(reads, ["a", "b", "z"])
+        XCTAssertEqual(hits, [.init(name: "a", matchingLines: 1), .init(name: "z", matchingLines: 2)])
+    }
+
+    func testLiteralQueryDoesNotInterpretRegex() throws {
+        XCTAssertEqual(try LocalWorkspaceSearch.search(query: ".*", list: { ["a", "b"] }, read: {
+            $0 == "a" ? "literal .*" : "any text"
+        }), [.init(name: "a", matchingLines: 1)])
+    }
+
+    func testInvalidQueryRejectedBeforeListing() {
+        for query in ["", "   ", "x\ny", "x\u{0}", String(repeating: "ä", count: 65)] {
+            XCTAssertThrowsError(try LocalWorkspaceSearch.search(query: query, list: {
+                XCTFail("invalid query must not list"); return []
+            }, read: { _ in XCTFail("must not read"); return nil })) {
+                XCTAssertEqual($0 as? LocalWorkspaceSearch.Failure, .invalidQuery)
+            }
+        }
+    }
+
+    func testInvalidScopeRejectedBeforeReading() {
+        for names in [["a", "a"], ["../private"], (0...64).map(String.init)] {
+            XCTAssertThrowsError(try LocalWorkspaceSearch.search(query: "x", list: { names }, read: { _ in
+                XCTFail("invalid scope must not read"); return nil
+            })) { XCTAssertEqual($0 as? LocalWorkspaceSearch.Failure, .invalidScope) }
+        }
+    }
+
+    func testMissingOversizedOrUnreadableNoteFailsEntireSearch() {
+        for invalid in [nil, String(repeating: "x", count: 8193)] as [String?] {
+            XCTAssertThrowsError(try LocalWorkspaceSearch.search(query: "x", list: { ["a", "b"] }, read: {
+                $0 == "a" ? "x" : invalid
+            })) { XCTAssertEqual($0 as? LocalWorkspaceSearch.Failure, .unavailableNote) }
+        }
+        XCTAssertThrowsError(try LocalWorkspaceSearch.search(query: "x", list: { ["a", "b"] }, read: {
+            if $0 == "b" { throw LocalWorkspaceSearch.Failure.invalidScope }
+            return "x"
+        }))
+    }
+
+    func testEmptyAndUnmatchedScopesHaveNoHits() throws {
+        XCTAssertEqual(try LocalWorkspaceSearch.search(query: "x", list: { [] }, read: { _ in
+            XCTFail("empty scope must not read"); return nil
+        }), [])
+        XCTAssertEqual(try LocalWorkspaceSearch.search(query: "x", list: { ["a"] }, read: { _ in "\nno match\n" }), [])
+    }
+}
+
+
+extension LocalWorkspaceSearchTests {
+    private func withWorkspace(_ body: (LocalWorkspaceStore, URL) throws -> Void) throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try body(LocalWorkspaceStore(directory: dir), dir)
+    }
+
+    func testRealWorkspaceSearchAcrossStoreInstancesIsReadOnly() throws {
+        try withWorkspace { store, dir in
+            try store.apply(try store.preview(name: "a", text: "Raum Zeder\nZEDER"), confirmedByOwner: true)
+            try store.apply(try store.preview(name: "b", text: "anderer Raum"), confirmedByOwner: true)
+            let before = try Data(contentsOf: dir.appendingPathComponent("a.txt"))
+            let reopened = LocalWorkspaceStore(directory: dir)
+            XCTAssertEqual(try LocalWorkspaceSearch.search(query: "zeder", store: reopened),
+                           [.init(name: "a", matchingLines: 2)])
+            XCTAssertEqual(try LocalWorkspaceSearch.search(query: "fehlt", store: reopened), [])
+            XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent("a.txt")), before)
+            XCTAssertEqual(try reopened.listNames(), ["a", "b"])
+        }
+    }
+
+    func testRealWorkspaceRejectsSymlinkAndOversize() throws {
+        try withWorkspace { store, dir in
+            try store.apply(try store.preview(name: "a", text: "Zeder"), confirmedByOwner: true)
+            let alias = dir.appendingPathComponent("alias.txt")
+            try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: dir.appendingPathComponent("a.txt"))
+            XCTAssertThrowsError(try LocalWorkspaceSearch.search(query: "Zeder", store: store))
+            try FileManager.default.removeItem(at: alias)
+            try Data(repeating: 65, count: 8193).write(to: alias)
+            XCTAssertThrowsError(try LocalWorkspaceSearch.search(query: "Zeder", store: store))
+        }
+    }
+
+    func testRealWorkspaceScanLimitsAndNoRecursion() throws {
+        try withWorkspace { store, dir in
+            try store.apply(try store.preview(name: "a", text: "Zeder"), confirmedByOwner: true)
+            let nested = dir.appendingPathComponent("subdir", isDirectory: true)
+            try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: false)
+            try Data("Zeder".utf8).write(to: nested.appendingPathComponent("hidden.txt"))
+            XCTAssertEqual(try LocalWorkspaceSearch.search(query: "Zeder", store: store), [.init(name: "a", matchingLines: 1)])
+            for i in 0..<127 { try Data().write(to: dir.appendingPathComponent("ignored-\(i).bin")) }
+            XCTAssertThrowsError(try LocalWorkspaceSearch.search(query: "Zeder", store: store)) {
+                XCTAssertEqual($0 as? LocalWorkspaceSearch.Failure, .invalidScope)
+            }
+        }
+        try withWorkspace { store, dir in
+            _ = try store.listNames()
+            for i in 0..<65 { try Data("Zeder".utf8).write(to: dir.appendingPathComponent("n\(i).txt")) }
+            XCTAssertThrowsError(try LocalWorkspaceSearch.search(query: "Zeder", store: store)) {
+                XCTAssertEqual($0 as? LocalWorkspaceSearch.Failure, .invalidScope)
+            }
+        }
+    }
+}

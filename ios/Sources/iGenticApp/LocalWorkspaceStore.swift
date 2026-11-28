@@ -63,6 +63,36 @@ public struct LocalWorkspaceStore {
         }.sorted()
     }
 
+    /// Bounded enumeration for search. Count every immediate entry (including
+    /// ignored files and staging directories); never descend into subdirectories.
+    /// Existing listNames semantics are unchanged for other callers.
+    func searchNames() throws -> [String] {
+        try ensureDirectory()
+        var failed = false
+        guard let entries = fileManager.enumerator(at: directory,
+            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
+            options: [.skipsSubdirectoryDescendants], errorHandler: { _, _ in
+                failed = true
+                return false
+            }) else { throw LocalWorkspaceError.unsafeEntry }
+        var visited = 0
+        var names: [String] = []
+        for case let url as URL in entries {
+            visited += 1
+            guard visited <= 128 else { throw LocalWorkspaceSearch.Failure.invalidScope }
+            guard url.pathExtension == "txt" else { continue }
+            guard names.count < LocalWorkspaceSearch.maximumNotes else {
+                throw LocalWorkspaceSearch.Failure.invalidScope
+            }
+            let name = url.deletingPathExtension().lastPathComponent
+            try validateName(name)
+            try requireRegularFile(url)
+            names.append(name)
+        }
+        guard !failed else { throw LocalWorkspaceError.unsafeEntry }
+        return names.sorted()
+    }
+
     public func read(name: String) throws -> String? {
         try validateName(name)
         try ensureDirectory()
