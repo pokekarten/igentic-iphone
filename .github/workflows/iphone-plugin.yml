@@ -7,6 +7,7 @@ on:
       - 'ios/Sources/iGenticPluginPolicy/**'
       - 'ios/Package.swift'
       - '.github/workflows/iphone-plugin.yml'
+      - '.github/actions/pinned-upload-artifact/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -55,10 +56,10 @@ jobs:
           npm test
           IGENTIC_IPHONE_BACKEND=fixture npm run smoke
       - name: Upload verified offline dependency bundle
-        uses: actions/upload-artifact@v7
+        uses: ./.github/actions/pinned-upload-artifact
         with:
           name: iphone-plugin-npm-offline-${{ github.sha }}
           path: ${{ runner.temp }}/igentic-npm-offline/
-          compression-level: 0
-          retention-days: 7
+          compression-level: '0'
+          retention-days: '7'
           if-no-files-found: error
