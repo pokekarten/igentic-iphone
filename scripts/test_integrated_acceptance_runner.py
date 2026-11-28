@@ -11,7 +11,7 @@ RUNNER = Path(__file__).with_name('test-integrated-iphone-acceptance.sh')
 
 
 class IntegratedAcceptanceRunnerTests(unittest.TestCase):
-    def run_fixture(self, *, opt_in='0', outcome='reviewed'):
+    def run_fixture(self, *, opt_in='0', outcome='reviewed', opt_out='skipped (explicit opt-in required)'):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / 'scripts').mkdir()
@@ -26,7 +26,7 @@ set -eu
 if [[ "$1" == test ]]; then exit 0; fi
 [[ "$IGENTIC_RUN_LOCAL_REMINDER_DRAFT_PROBE" == 0 ]] || exit 91
 if [[ "$IGENTIC_RUN_LOCAL_MODEL_PROBE" == 0 ]]; then
-  echo 'LOCAL_MODEL_PROBE=skipped (explicit opt-in required)'
+  printf '%s\\n' "LOCAL_MODEL_PROBE=$OPT_OUT"
 else
   echo "LOCAL_MODEL_PROBE=$OUTCOME"
 fi
@@ -35,7 +35,7 @@ fi
             env = dict(os.environ, PATH=f'{root / "bin"}:{os.environ["PATH"]}',
                        IGENTIC_RUN_LOCAL_MODEL_PROBE=opt_in,
                        IGENTIC_RUN_LOCAL_REMINDER_DRAFT_PROBE='1',
-                       IGENTIC_RUN_SIGNED_SIMULATOR_TEST='0', OUTCOME=outcome)
+                       IGENTIC_RUN_SIGNED_SIMULATOR_TEST='0', OUTCOME=outcome, OPT_OUT=opt_out)
             return subprocess.run(['bash', str(root / 'scripts' / RUNNER.name)],
                                   cwd=root, env=env, text=True, capture_output=True, timeout=30)
 
@@ -50,6 +50,25 @@ fi
         for outcome in ('modelUnavailable', 'generationFailed', 'inputRejected'):
             with self.subTest(outcome=outcome):
                 result = self.run_fixture(opt_in='1', outcome=outcome)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn('INTEGRATED_ACCEPTANCE=passed', result.stdout)
+
+    def test_duplicate_or_conflicting_opt_in_cannot_pass(self):
+        for outcome in ('reviewed\nLOCAL_MODEL_PROBE=generationFailed',
+                        'generationFailed\nLOCAL_MODEL_PROBE=reviewed',
+                        'reviewed\nLOCAL_MODEL_PROBE=reviewed'):
+            with self.subTest(outcome=outcome):
+                result = self.run_fixture(opt_in='1', outcome=outcome)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn('INTEGRATED_ACCEPTANCE=passed', result.stdout)
+
+    def test_duplicate_or_conflicting_opt_out_cannot_pass(self):
+        skipped = 'skipped (explicit opt-in required)'
+        for outcome in (skipped + '\nLOCAL_MODEL_PROBE=reviewed',
+                        'reviewed\nLOCAL_MODEL_PROBE=' + skipped,
+                        skipped + '\nLOCAL_MODEL_PROBE=' + skipped):
+            with self.subTest(outcome=outcome):
+                result = self.run_fixture(opt_out=outcome)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertNotIn('INTEGRATED_ACCEPTANCE=passed', result.stdout)
 
