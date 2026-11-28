@@ -3,9 +3,6 @@ import Darwin
 import AgentCore
 import MLXLLM
 import MLXLMCommon
-import MLXHuggingFace
-import Tokenizers
-import HuggingFace
 
 /// Frozen exploratory V1 pilot. Synthetic declarations only; no tool dispatcher.
 /// Memory is sampled process physical footprint, NOT peak RAM or system usage.
@@ -103,7 +100,7 @@ public enum AgentBenchmarkV1 {
             if candidate == .qwen2b && !LargeModelPreflight.canLoad(weightBytes: 1_722_271_785) {
                 return "\(prefix)=memoryOrThermalBlocked; actionsExecuted=0"
             }
-            let model = try await LLMModelFactory.shared.loadContainer(from: modelDirectory, using: #huggingFaceTokenizerLoader())
+            let model = try await LLMModelFactory.shared.loadContainer(from: modelDirectory, using: LabLocalTokenizerLoader())
             print("\(prefix)_LOAD=completed; files=\(receipt.fileCount); bytes=\(receipt.totalBytes); milliseconds=\(ms(ProcessInfo.processInfo.systemUptime-t)); footprintBefore=\(before); footprintAfter=\(mem()); thermal=\(thermal())")
             var exact = 0, positive = 0, negative = 0, falseCalls = 0, capped = 0, completed = 0
             var resourceStopped = false

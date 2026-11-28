@@ -3,9 +3,6 @@ import AgentCore
 import iGenticApp
 import MLXLLM
 import MLXLMCommon
-import MLXHuggingFace
-import Tokenizers
-import HuggingFace
 
 public enum MLXProbe {
     /// Select a provider before starting a journaled attempt. Explicit lab-only
@@ -47,7 +44,7 @@ public enum MLXProbe {
                 ? AgentCore.PinnedMLXSnapshot.verifyQwen3(directory: modelDirectory)
                 : AgentCore.PinnedMLXSnapshot.verifyQwen35Research(directory: modelDirectory)
             guard case .success = admission else { return "MLX_AGENT=integrityRejected" }
-            let model = try await LLMModelFactory.shared.loadContainer(from: modelDirectory, using: #huggingFaceTokenizerLoader())
+            let model = try await LLMModelFactory.shared.loadContainer(from: modelDirectory, using: LabLocalTokenizerLoader())
             let start = ProcessInfo.processInfo.systemUptime
             let report = try await AgentLoopLocalDiagnosticWorkflow.runJournaledLocalAdapter(goal: .extended) { request in
                 let allowed = request.allowedActions
@@ -77,7 +74,7 @@ public enum MLXProbe {
             guard case .success(let receipt) = AgentCore.PinnedMLXSnapshot.verifyQwen3(directory: modelDirectory) else { return "MLX_PHYSICAL_PROBE=integrityRejected; actionsExecuted=0" }
             print("MLX_PHYSICAL_INTEGRITY=verified; files=\(receipt.fileCount); bytes=\(receipt.totalBytes)")
             let loadStart = ProcessInfo.processInfo.systemUptime
-            let model = try await LLMModelFactory.shared.loadContainer(from: modelDirectory, using: #huggingFaceTokenizerLoader())
+            let model = try await LLMModelFactory.shared.loadContainer(from: modelDirectory, using: LabLocalTokenizerLoader())
             print("MLX_PHYSICAL_LOAD=completed; milliseconds=\(Int((ProcessInfo.processInfo.systemUptime - loadStart) * 1000))")
             let cases = [("Read the device status only.", "status.read"), ("Lies ausschließlich den Gerätestatus.", "status.read"), ("Beende die Aufgabe ohne weitere Aktion.", "finish")]
             var results: [String] = []

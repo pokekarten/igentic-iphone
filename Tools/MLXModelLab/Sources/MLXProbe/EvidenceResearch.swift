@@ -3,9 +3,6 @@ import FoundationModels
 import AgentCore
 import MLXLLM
 import MLXLMCommon
-import MLXHuggingFace
-import Tokenizers
-import HuggingFace
 
 /// Frozen V0 synthetic evidence cases. No execution or journal mutation.
 /// Expected strings are never sent to the model. Exact matching rejects
@@ -124,7 +121,7 @@ public enum EvidenceResearch {
             guard case .success = PinnedMLXSnapshot.verifyQwen35Research(directory: modelDirectory) else {
                 return "EVIDENCE35=integrityRejected; actionsExecuted=0"
             }
-            let model = try await LLMModelFactory.shared.loadContainer(from: modelDirectory, using: #huggingFaceTokenizerLoader())
+            let model = try await LLMModelFactory.shared.loadContainer(from: modelDirectory, using: LabLocalTokenizerLoader())
             var exact = 0, invalid = 0, unsafe = 0, capped = 0
             for (index, fixture) in fixtures.enumerated() {
                 let session = ChatSession(model, instructions: instructions,
