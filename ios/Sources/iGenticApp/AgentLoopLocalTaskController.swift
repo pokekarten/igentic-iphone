@@ -115,6 +115,8 @@ final class AgentLoopLocalTaskController {
     /// inference. Never replay a task or silently change its meaning.
     static func runModelTask(
         journal: AgentLoopLocalTaskJournal, focus: String, providers: [DocumentProvider],
+        mode: OfflineModelRouter.Mode = .onDeviceAutomatic,
+        minimumContextBudgetClass: LocalModelContextBudgetClass = .compact,
         budget: @MainActor () -> DeviceModelBudget,
         readStatus: @MainActor () -> AgentLoopLocalStatus,
         checkModel: @MainActor () -> Bool,
@@ -127,7 +129,8 @@ final class AgentLoopLocalTaskController {
         guard AgentLoopDocumentWorkflow.allowedFocus(focus) else { return rejected(.documentFailed) }
         try Task.checkCancellation()
         guard case let .model(model) = OfflineModelRouter.select(role: .documentSelection,
-            sensitivity: .contextualPrivateData, candidates: providers.map(\.candidate), budget: budget()),
+            sensitivity: .contextualPrivateData, candidates: providers.map(\.candidate), budget: budget(),
+            mode: mode, minimumContextBudgetClass: minimumContextBudgetClass),
               let provider = providers.first(where: { $0.candidate.model == model })
         else { return rejected(.modelUnavailable) }
         return try await journal.run { checkpoint in
@@ -135,7 +138,8 @@ final class AgentLoopLocalTaskController {
                 checkModel: checkModel, recognize: recognize, select: { lines in
                     try Task.checkCancellation()
                     guard OfflineModelRouter.select(role: .documentSelection, sensitivity: .contextualPrivateData,
-                        candidates: [provider.candidate], budget: budget()) == .model(model) else { return [] }
+                        candidates: [provider.candidate], budget: budget(), mode: mode,
+                        minimumContextBudgetClass: minimumContextBudgetClass) == .model(model) else { return [] }
                     return try await provider.select(focus, lines)
                 }, elapsed: elapsed, checkpoint: checkpoint)
         }

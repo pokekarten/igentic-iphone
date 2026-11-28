@@ -97,3 +97,39 @@ final class OfflineModelTaskTests: XCTestCase {
         XCTAssertEqual(try journal.snapshot()?.status, .stopped)
     }
 }
+
+extension OfflineModelTaskTests {
+    @MainActor
+    func testCustomOnlyDoesNotReadOrJournalWhenOnlyAppleIsReady() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let journal = AgentLoopLocalTaskJournal(url: dir.appendingPathComponent("task.json"))
+        let apple = provider(.apple) { _, _ in XCTFail("Apple disabled by mode"); return [] }
+        let result = try await Controller.runModelTask(journal: journal, focus: "Ort", providers: [apple],
+            mode: .customOnly, budget: { self.budget() }, readStatus: {
+                XCTFail("no native reads for rejected semantic task")
+                return .init(batteryFraction: 0.8, lowPowerModeEnabled: false, osVersion: "27")
+            }, checkModel: { false }, recognize: { XCTFail("no OCR"); return [] }, elapsed: { 1 })
+        XCTAssertEqual(result.outcome, .modelUnavailable)
+        XCTAssertNil(result.attemptID)
+        XCTAssertNil(try journal.snapshot())
+    }
+
+    @MainActor
+    func testCustomOnlyUsesCustomProviderWhenBothAreReady() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let journal = AgentLoopLocalTaskJournal(url: dir.appendingPathComponent("task.json"))
+        let apple = provider(.apple) { _, _ in XCTFail("Apple disabled by mode"); return [] }
+        var invoked = 0
+        let qwen = provider(.qwen3) { _, _ in invoked += 1; return [1] }
+        let result = try await Controller.runModelTask(journal: journal, focus: "Ort", providers: [apple, qwen],
+            mode: .customOnly, budget: { self.budget() }, readStatus: {
+                .init(batteryFraction: 0.8, lowPowerModeEnabled: false, osVersion: "27")
+            }, checkModel: { false }, recognize: { ["Ort: Zeder"] }, elapsed: { 1 })
+        XCTAssertEqual(invoked, 1)
+        XCTAssertEqual(result.outcome, .completed)
+        XCTAssertEqual(result.localExcerpts, ["Ort: Zeder"])
+        XCTAssertEqual(result.attemptID, try journal.snapshot()?.id)
+    }
+}

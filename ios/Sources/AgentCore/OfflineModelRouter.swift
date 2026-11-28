@@ -3,6 +3,21 @@ import Foundation
 /// Local-only role policy. The catalog is not a quality ranking or a claim
 /// that a model is installed. No model is loaded or invoked by selection.
 public enum OfflineModelRouter {
+    /// Owner/task-selected inference boundary. Networked modes belong in a
+    /// separate adapter; even an automatic local route cannot delegate.
+    public enum Mode: String, CaseIterable, Sendable {
+        case nativeOnly, appleOnly, customOnly, onDeviceAutomatic
+
+        var allowedExecutionKinds: Set<LocalModelExecutionKind> {
+            switch self {
+            case .nativeOnly: []
+            case .appleOnly: [.system]
+            case .customOnly: [.local]
+            case .onDeviceAutomatic: [.system, .local]
+            }
+        }
+    }
+
     public enum Role: String, CaseIterable, Hashable, Sendable {
         case nativeTool, classification, routing, documentSelection, summary, reasoning
 
@@ -117,8 +132,11 @@ public enum OfflineModelRouter {
     }
 
     public static func select(role: Role, sensitivity: DataSensitivityLevel,
-                              candidates: [Candidate], budget: DeviceModelBudget) -> Selection {
+                              candidates: [Candidate], budget: DeviceModelBudget,
+                              mode: Mode = .onDeviceAutomatic,
+                              minimumContextBudgetClass: LocalModelContextBudgetClass = .compact) -> Selection {
         guard let capability = role.capability else { return .native }
+        guard mode != .nativeOnly else { return .unavailable }
         // Highly private inputs need separate authorization, not a router grant.
         guard sensitivity <= .contextualPrivateData, Set(candidates.map(\.model)).count == candidates.count,
               candidates.count <= Model.allCases.count else { return .unavailable }
@@ -129,7 +147,9 @@ public enum OfflineModelRouter {
                   c.runtime.descriptor.executionKind == (model == .apple ? .system : .local),
                   c.runtime.descriptor.memoryBudgetClass >= model.memoryClass,
                   budget.admit(c.runtime.descriptor) == .allowed,
-                  c.runtime.assess(.init(capability: capability, dataSensitivity: sensitivity)).isAccepted
+                  c.runtime.assess(.init(capability: capability, dataSensitivity: sensitivity,
+                      allowedExecutionKinds: mode.allowedExecutionKinds,
+                      minimumContextBudgetClass: minimumContextBudgetClass)).isAccepted
             else { continue }
             if model == .apple {
                 guard c.receipt == nil else { continue }

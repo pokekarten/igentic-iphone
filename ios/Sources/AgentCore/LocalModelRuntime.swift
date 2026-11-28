@@ -77,15 +77,18 @@ public struct LocalModelRequest: Equatable, Sendable {
     public let capability: LocalModelCapability
     public let dataSensitivity: DataSensitivityLevel
     public let allowedExecutionKinds: Set<LocalModelExecutionKind>
+    public let minimumContextBudgetClass: LocalModelContextBudgetClass
 
     public init(
         capability: LocalModelCapability,
         dataSensitivity: DataSensitivityLevel,
-        allowedExecutionKinds: Set<LocalModelExecutionKind> = [.system, .local]
+        allowedExecutionKinds: Set<LocalModelExecutionKind> = [.system, .local],
+        minimumContextBudgetClass: LocalModelContextBudgetClass = .compact
     ) {
         self.capability = capability
         self.dataSensitivity = dataSensitivity
         self.allowedExecutionKinds = allowedExecutionKinds
+        self.minimumContextBudgetClass = minimumContextBudgetClass
     }
 }
 
@@ -93,6 +96,7 @@ public enum LocalModelRequestRejectionReason: Equatable, Sendable {
     case runtimeUnavailable(LocalModelRuntimeUnavailabilityReason)
     case executionKindNotAllowed(actual: LocalModelExecutionKind)
     case unsupportedCapability(LocalModelCapability)
+    case insufficientContextBudget(requested: LocalModelContextBudgetClass, available: LocalModelContextBudgetClass)
     case dataSensitivityExceedsCeiling(
         requested: DataSensitivityLevel,
         maximum: DataSensitivityLevel
@@ -134,6 +138,11 @@ public extension LocalModelRuntime {
                     maximum: descriptor.maximumDataSensitivity
                 )
             )
+        }
+
+        guard descriptor.contextBudgetClass >= request.minimumContextBudgetClass else {
+            return .rejected(.insufficientContextBudget(requested: request.minimumContextBudgetClass,
+                available: descriptor.contextBudgetClass))
         }
 
         return .accepted

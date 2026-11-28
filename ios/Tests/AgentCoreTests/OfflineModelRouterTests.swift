@@ -74,3 +74,33 @@ final class OfflineModelRouterTests: XCTestCase {
         XCTAssertFalse(Router.preference(for: .reasoning).contains(.smol135))
     }
 }
+
+extension OfflineModelRouterTests {
+    func testModesDoNotSilentlySubstituteProviders() {
+        let models = [candidate(.apple), candidate(.qwen3)]
+        XCTAssertEqual(Router.select(role: .documentSelection, sensitivity: .publicData,
+            candidates: models, budget: budget(), mode: .appleOnly), .model(.apple))
+        XCTAssertEqual(Router.select(role: .documentSelection, sensitivity: .publicData,
+            candidates: models, budget: budget(), mode: .customOnly), .model(.qwen3))
+        XCTAssertEqual(Router.select(role: .documentSelection, sensitivity: .publicData,
+            candidates: [candidate(.apple)], budget: budget(), mode: .customOnly), .unavailable)
+        XCTAssertEqual(Router.select(role: .documentSelection, sensitivity: .publicData,
+            candidates: [candidate(.qwen3)], budget: budget(), mode: .appleOnly), .unavailable)
+        XCTAssertEqual(Router.select(role: .documentSelection, sensitivity: .publicData,
+            candidates: models, budget: budget(), mode: .nativeOnly), .unavailable)
+        for mode in Router.Mode.allCases {
+            XCTAssertEqual(Router.select(role: .nativeTool, sensitivity: .publicData,
+                candidates: models, budget: budget(), mode: mode), .native)
+            XCTAssertEqual(Router.select(role: .documentSelection, sensitivity: .publicData,
+                candidates: [candidate(.qwen3, kind: .delegated)], budget: budget(), mode: mode), .unavailable)
+        }
+    }
+
+    func testRouterRejectsInsufficientContextBeforeSelection() {
+        let models = [candidate(.apple), candidate(.qwen3)]
+        XCTAssertEqual(Router.select(role: .documentSelection, sensitivity: .publicData,
+            candidates: models, budget: budget(), minimumContextBudgetClass: .standard), .unavailable)
+        XCTAssertEqual(Router.select(role: .documentSelection, sensitivity: .publicData,
+            candidates: models, budget: budget(), minimumContextBudgetClass: .compact), .model(.apple))
+    }
+}
