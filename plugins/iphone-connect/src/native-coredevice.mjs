@@ -111,7 +111,17 @@ export class NativeCoreDeviceBackend extends MobileBackend {
         '--destination', destination, '--timeout', '12'], signal, 17000);
       const info = await stat(destination);
       if (!info.isFile() || info.size > 512) throw new PluginError('shortcutCompletionUnverified');
-      return shortcutCompletion(decode(await readFile(destination, 'utf8')), taskId);
+      const wire = await readFile(destination, 'utf8');
+      if (Buffer.byteLength(wire, 'utf8') > 512) throw new PluginError('shortcutCompletionUnverified');
+      const journal = decode(wire);
+      // JSON.parse silently accepts duplicate members (last value wins).
+      // The native journal has exactly four scalar fields. Count JSON
+      // separators outside complete string tokens before projecting a
+      // completion, including duplicates spelled with escaped keys.
+      const tokens = wire.match(/"(?:[^"\\]|\\.)*"|:/g) ?? [];
+      if (tokens.filter(token => token === ':').length !== 4)
+        throw new PluginError('shortcutCompletionUnverified');
+      return shortcutCompletion(journal, taskId);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
