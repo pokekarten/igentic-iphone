@@ -88,11 +88,13 @@ public struct LocalWorkspaceStore {
         var after = stat()
         guard fstat(fd, &after) == 0, after.st_nlink == 1,
               before.st_size == after.st_size, bytes.count == Int(before.st_size),
-              bytes.count <= Self.maximumTextBytes,
-              // Unlike Foundation's String(data:encoding:), this strict
-              // decoder preserves a leading UTF-8 BOM for stale-preview checks.
-              let content = String(validating: bytes, as: UTF8.self),
-              isAllowedText(content)
+              bytes.count <= Self.maximumTextBytes
+        else { throw LocalWorkspaceError.unsafeEntry }
+        // String(decoding:as:) is available on macOS 14 and preserves a
+        // leading BOM. Reject any repair of malformed UTF-8 by requiring
+        // an exact round trip, including legitimate U+FFFD characters.
+        let content = String(decoding: bytes, as: UTF8.self)
+        guard Data(content.utf8) == bytes, isAllowedText(content)
         else { throw LocalWorkspaceError.unsafeEntry }
         return content
     }

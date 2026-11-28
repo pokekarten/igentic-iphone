@@ -78,6 +78,21 @@ final class LocalWorkspaceReadBoundaryTests: XCTestCase {
         }
     }
 
+    func testMalformedUTF8RejectedButLiteralReplacementScalarAccepted() throws {
+        try withStore { store, dir in
+            let path = dir.appendingPathComponent("note.txt")
+            for invalid: [UInt8] in [[0x80], [0xC0, 0x80], [0xED, 0xA0, 0x80], [0xF0, 0x9F], [0xFF]] {
+                try Data(invalid).write(to: path)
+                XCTAssertThrowsError(try store.read(name: "note")) {
+                    XCTAssertEqual($0 as? LocalWorkspaceError, .unsafeEntry)
+                }
+            }
+            let valid = Data("\u{FEFF}\u{FFFD}e\u{0301}".utf8)
+            try valid.write(to: path)
+            XCTAssertEqual(try store.read(name: "note").map { Data($0.utf8) }, valid)
+        }
+    }
+
     func testTabsLineEndingsAndNonASCIITextRemainSupported() throws {
         try withStore { store, _ in
             let text = "Zeile\t1\r\n日本語 🙂\n"
