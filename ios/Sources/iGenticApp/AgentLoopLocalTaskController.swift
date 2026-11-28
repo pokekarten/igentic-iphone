@@ -77,6 +77,9 @@ final class AgentLoopLocalTaskController {
         guard document.outcome == .completed else { return stopped(.documentFailed) }
         do { try checkpoint(.document) } catch { return stopped(.journalFailed) }
         completed.append(.document)
+        // Check the deadline again after the synchronous checkpoint write.
+        // Preserve recorded stages, but never publish stale private results.
+        if let stop = failure() { return stopped(stop) }
         return .init(outcome: .completed, completed: completed,
                      localDiagnostics: report, localExcerpts: document.excerpts)
     }

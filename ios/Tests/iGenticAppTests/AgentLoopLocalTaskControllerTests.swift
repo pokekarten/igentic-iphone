@@ -63,6 +63,38 @@ final class AgentLoopLocalTaskControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testFinalCheckpointCannotPublishExpiredOrRegressedResult() async {
+        for age in [60.0, 0.0, Double.nan] {
+            var time = 1.0
+            let result = await AgentLoopLocalTaskController().run(goal: .basic, readStatus: { self.status() },
+                checkModel: { false }, recognize: { ["Synthetic text"] }, select: { _ in [1] },
+                elapsed: { time }, checkpoint: { stage in
+                    if stage == .document { time = age }
+                })
+            XCTAssertEqual(result.outcome, .expired)
+            XCTAssertEqual(result.completed, [.diagnostics, .document])
+            XCTAssertNil(result.localDiagnostics)
+            XCTAssertTrue(result.localExcerpts.isEmpty)
+        }
+    }
+
+    @MainActor
+    func testFinalCheckpointCancellationSuppressesPrivateResults() async {
+        let task = Task { @MainActor in
+            await AgentLoopLocalTaskController().run(goal: .basic, readStatus: { self.status() },
+                checkModel: { false }, recognize: { ["Synthetic text"] }, select: { _ in [1] },
+                elapsed: { 1 }, checkpoint: { stage in
+                    if stage == .document { withUnsafeCurrentTask { $0?.cancel() } }
+                })
+        }
+        let result = await task.value
+        XCTAssertEqual(result.outcome, .cancelled)
+        XCTAssertEqual(result.completed, [.diagnostics, .document])
+        XCTAssertNil(result.localDiagnostics)
+        XCTAssertTrue(result.localExcerpts.isEmpty)
+    }
+
+    @MainActor
     func testReentrantAndRepeatedCallCannotExecute() async {
         let controller = AgentLoopLocalTaskController()
         let first = await controller.run(goal: .basic, readStatus: { self.status() }, checkModel: { false }, recognize: {
