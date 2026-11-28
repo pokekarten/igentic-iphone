@@ -20,6 +20,12 @@ class UntrustedWorkflowDispatchTests(unittest.TestCase):
                 text = (ROOT / relative).read_text(encoding="utf-8")
                 self.assertNotRegex(text, r"(?m)^  workflow_dispatch:")
 
+    def test_offline_source_export_workflow_runs_only_for_pull_requests(self) -> None:
+        text = (ROOT / ".github/workflows/repo-audit.yml").read_text(encoding="utf-8")
+        trigger_block = text.split("permissions:", 1)[0]
+        self.assertIn("on:\n  pull_request:\n", trigger_block)
+        self.assertNotRegex(trigger_block, r"(?m)^  (schedule|push|repository_dispatch):")
+
     def test_dashboard_reads_the_exact_event_sha_without_pr_ref_fallbacks(self) -> None:
         text = (ROOT / ".github/workflows/control-dashboard.yml").read_text(encoding="utf-8")
         self.assertIn('git fetch --no-tags --depth=1 origin "${GITHUB_SHA}"', text)
