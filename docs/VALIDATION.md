@@ -28,8 +28,9 @@ The canonical CI workflow is:
 It must run on:
 
 - pull requests,
-- pushes to `main`,
-- manual `workflow_dispatch` runs.
+- pushes to `main`.
+
+Manual dispatch is disabled for this workflow; rerun the existing exact-ref CI run instead.
 
 For a PR to be treated as merge-ready, the equivalent CI checks must be green on the PR head or PR merge ref. For `main` to be treated as clean, the same workflow must have a successful run on the current `main` commit.
 

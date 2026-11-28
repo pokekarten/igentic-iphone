@@ -37,7 +37,7 @@ Purpose:
 - build the Swift package on supported runners;
 - run Swift tests.
 
-Triggers: pull requests, pushes to `main` and manual runs.
+Triggers: pull requests and pushes to `main`. Manual dispatch is disabled; rerun the existing exact-ref CI run.
 
 This is the required Swift/iOS technical gate.
 
