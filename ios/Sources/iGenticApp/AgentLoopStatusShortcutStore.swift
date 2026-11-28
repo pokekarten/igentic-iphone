@@ -295,11 +295,16 @@ public final class AgentLoopStatusShortcutStore {
         // could let two processes lock different inodes under the same name.
         // O_NOFOLLOW rejects a substituted symbolic link.
         let fd = lockURL.path.withCString {
-            open($0, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
+            open($0, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, mode_t(0o600))
         }
         guard fd >= 0 else { throw AgentLoopStatusShortcutError.busy }
         defer { _ = close(fd) }
-        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+        var lockMetadata = stat()
+        guard fstat(fd, &lockMetadata) == 0,
+              (lockMetadata.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+              (lockMetadata.st_mode & 0o077) == 0,
+              lockMetadata.st_uid == geteuid(), lockMetadata.st_nlink == 1,
+              flock(fd, LOCK_EX | LOCK_NB) == 0 else {
             throw AgentLoopStatusShortcutError.busy
         }
         defer { _ = flock(fd, LOCK_UN) }
@@ -311,7 +316,7 @@ public final class AgentLoopStatusShortcutStore {
         // The journal is read from a pinned inode. Path-based metadata checks
         // followed by Data(contentsOf:) allow substituted symlinks/hardlinks.
         let fd = fileURL.path.withCString {
-            open($0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+            open($0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         }
         guard fd >= 0 else {
             if errno == ENOENT { return nil }
@@ -336,7 +341,11 @@ public final class AgentLoopStatusShortcutStore {
         } catch {
             throw AgentLoopStatusShortcutError.invalidStoredTask
         }
-        guard bytes.count <= 4096,
+        var after = stat()
+        guard fstat(fd, &after) == 0,
+              after.st_nlink == 1, (after.st_mode & 0o077) == 0,
+              after.st_uid == geteuid(), after.st_size == metadata.st_size,
+              bytes.count <= 4096,
               bytes.count == Int(metadata.st_size),
               let payload = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
               Set(payload.keys) == Set(["schema", "id", "createdAt", "stage"]),
@@ -363,13 +372,23 @@ public final class AgentLoopStatusShortcutStore {
         guard bytes.count <= 4096 else {
             throw AgentLoopStatusShortcutError.invalidStoredTask
         }
-        try bytes.write(to: fileURL, options: .atomic)
-        try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+        // Preserve the previous checkpoint if preparation fails. Publish
+        // only fully protected bytes on the same filesystem under the lease.
+        let staging = fileURL.deletingLastPathComponent().appendingPathComponent(
+            ".status-stage-" + UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: staging, withIntermediateDirectories: false,
+                                    attributes: [.posixPermissions: 0o700])
+        defer { try? manager.removeItem(at: staging) }
+        let candidate = staging.appendingPathComponent("journal.json")
         #if os(iOS)
-        try manager.setAttributes(
-            [.protectionKey: FileProtectionType.complete], ofItemAtPath: fileURL.path
-        )
+        try bytes.write(to: candidate, options: [.withoutOverwriting, .completeFileProtection])
+        #else
+        try bytes.write(to: candidate, options: .withoutOverwriting)
         #endif
+        try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: candidate.path)
+        guard rename(candidate.path, fileURL.path) == 0 else {
+            throw AgentLoopStatusShortcutError.invalidStoredTask
+        }
     }
 
     private func encode<T: Encodable>(_ value: T) throws -> String {

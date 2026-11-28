@@ -34,7 +34,10 @@ final class DiagnosticsUITests: XCTestCase {
     @MainActor
     func testChatGPTHandoffOpensPreviewWithoutAutomaticNavigation() {
         let app = XCUIApplication()
-        app.launch()
+        app.activate()
+        // An earlier URL test can leave its preview presented in the warm app.
+        let closePreview = app.buttons["Schließen"]
+        if closePreview.exists { closePreview.tap() }
         // Initial setup still needs the owner's local confirmation.
         let confirm = app.buttons["Confirm and continue"]
         if confirm.waitForExistence(timeout: 10) { confirm.tap() }
@@ -42,6 +45,7 @@ final class DiagnosticsUITests: XCTestCase {
 
         // Apple XCUIApplication.open exercises the real custom URL dispatch
         // and SwiftUI onOpenURL rather than only calling the Swift URL parser.
+        XCTAssertFalse(app.buttons["igentic-handoff-open-discovery"].exists)
         let url = URL(string: "igentic://handoff/v1/discovery")!
         app.open(url)
         let preview = app.staticTexts[
@@ -101,7 +105,7 @@ final class DiagnosticsUITests: XCTestCase {
         XCTAssertTrue(output.waitForExistence(timeout: 10))
         XCTAssertTrue(output.label.contains("ChatGPT-Verbindung nicht geprüft"))
 
-        guard let prompt = scrollToControl("igentic-agent-prompt", in: app) else { return }
+        guard let prompt = scrollToControl("igentic-agent-prompt", in: app, type: .textField) else { return }
         prompt.tap()
         prompt.typeText("Offline Textentwurf")
         // A multi-line field can leave the preview covered by the software
@@ -204,10 +208,15 @@ final class DiagnosticsUITests: XCTestCase {
     }
 
     @MainActor
-    private func scrollToControl(_ identifier: String, in app: XCUIApplication) -> XCUIElement? {
-        // Use a stable accessibility identifier, not a SwiftUI-dependent
-        // Button/Link element type; a row may be virtualized while off-screen.
-        let control = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+    private func scrollToControl(
+        _ identifier: String, in app: XCUIApplication,
+        type: XCUIElement.ElementType = .button
+    ) -> XCUIElement? {
+        // The supported iOS 27 simulator exposes these navigation rows and
+        // actions as buttons, and the multiline prompt as a text field.
+        // A whole-tree .any query can time out even for a visible control.
+        // Keep the same identifier, visibility and failure assertions.
+        let control = app.descendants(matching: type).matching(identifier: identifier).firstMatch
         for attempt in 0...6 {
             if control.exists && control.isHittable { return control }
             if attempt == 6 { break }

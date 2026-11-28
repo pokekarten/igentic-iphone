@@ -324,6 +324,69 @@ final class AgentLoopShortcutExchangeTests: XCTestCase {
         }
     }
 
+    func testFIFOAndUnsafeControlFailClosed() async throws {
+        try await MainActor.run {
+            let (store, path) = Self.makeStore()
+            let directory = path.deletingLastPathComponent()
+            defer { try? FileManager.default.removeItem(at: directory) }
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            XCTAssertEqual(mkfifo(path.path, 0o600), 0)
+            XCTAssertThrowsError(try store.snapshot()) {
+                XCTAssertEqual($0 as? AgentLoopExchangeError, .invalidStoredExchange)
+            }
+            try FileManager.default.removeItem(at: path)
+            XCTAssertThrowsError(try store.begin(task: "A\u{0085}B")) {
+                XCTAssertEqual($0 as? AgentLoopExchangeError, .invalidTask)
+            }
+            _ = try store.begin(task: "Ein Test")
+            let id = try store.pendingTaskID()
+            XCTAssertThrowsError(try store.receive(answer: "A\u{009B}B", taskID: id)) {
+                XCTAssertEqual($0 as? AgentLoopExchangeError, .invalidAnswer)
+            }
+            XCTAssertNil(try store.snapshot()?.answer)
+        }
+    }
+
+    func testStoredSensitiveTaskAndImpossibleAnswerTimeRejected() async throws {
+        try await MainActor.run {
+            let (store, path) = Self.makeStore()
+            defer { try? FileManager.default.removeItem(at: path.deletingLastPathComponent()) }
+            _ = try store.begin(task: "Ein Test")
+            let original = try XCTUnwrap(store.snapshot())
+            let sensitive = AgentLoopExchange(id: original.id, createdAt: original.createdAt,
+                task: "IBAN DE89 3704 0044 0532 0130 00 prüfen", answer: nil, answeredAt: nil)
+            let impossible = AgentLoopExchange(id: original.id, createdAt: original.createdAt,
+                task: original.task, answer: "Antwort", answeredAt: original.createdAt.addingTimeInterval(1801))
+            for malformed in [sensitive, impossible] {
+                try JSONEncoder().encode(malformed).write(to: path)
+                XCTAssertThrowsError(try store.snapshot()) {
+                    XCTAssertEqual($0 as? AgentLoopExchangeError, .invalidStoredExchange)
+                }
+            }
+        }
+    }
+
+    func testAnswerUsesSingleClockSampleAndPrivatePublication() async throws {
+        try await MainActor.run {
+            let (store, path) = Self.makeStore()
+            defer { try? FileManager.default.removeItem(at: path.deletingLastPathComponent()) }
+            _ = try store.begin(task: "Ein Test")
+            let pending = try XCTUnwrap(store.snapshot())
+            var samples = 0
+            let receiving = AgentLoopShortcutExchangeStore(fileURL: path, clock: {
+                samples += 1
+                return pending.createdAt.addingTimeInterval(samples == 1 ? 1800 : 1801)
+            })
+            _ = try receiving.receive(answer: "Antwort", taskID: pending.id.uuidString)
+            XCTAssertEqual(samples, 1)
+            XCTAssertEqual(try store.snapshot()?.answeredAt, pending.createdAt.addingTimeInterval(1800))
+            let attrs = try FileManager.default.attributesOfItem(atPath: path.path)
+            XCTAssertEqual((attrs[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+            let names = try FileManager.default.contentsOfDirectory(atPath: path.deletingLastPathComponent().path)
+            XCTAssertFalse(names.contains { $0.hasPrefix(".exchange-stage-") })
+        }
+    }
+
     func testTruncatedOrMalformedDiskStateFailsClosed() async throws {
         try await MainActor.run {
             let (store, path) = Self.makeStore()

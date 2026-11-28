@@ -5,9 +5,9 @@ import unittest
 from iphone_wireless_readiness import coredevice_summary, mobilecli_summary, readiness
 
 
-def example_device(*, reality="physical", transport=None, tunnel="unavailable", paired=True):
+def example_device(*, kind="iPhone", reality="physical", transport=None, tunnel="unavailable", paired=True):
     return {
-        "hardwareProperties": {"platform": "iOS", "reality": reality},
+        "hardwareProperties": {"platform": "iOS", "reality": reality, "deviceType": kind},
         "connectionProperties": {
             "transportType": transport,
             "tunnelState": tunnel,
@@ -25,6 +25,7 @@ class WirelessReadinessTests(unittest.TestCase):
         ]}})
         self.assertEqual(result, {
             "physical_wireless_tunnel_paired": False,
+            "physical_wireless_iphone_count": 0,
             "physical_registered": True,
             "physical_paired": True,
             "physical_network_transport": False,
@@ -51,7 +52,7 @@ class WirelessReadinessTests(unittest.TestCase):
                 example_device(transport="localNetwork", tunnel="unavailable"),
                 example_device(transport="usb", tunnel="connected"),
             ]}}),
-            {"mobilecli_real_discovered": True},
+            {"mobilecli_real_discovered": True, "mobilecli_real_count": 1},
         )
         self.assertTrue(result["coredevice"]["physical_network_transport"])
         self.assertTrue(result["coredevice"]["physical_tunnel_available"])
@@ -65,7 +66,7 @@ class WirelessReadinessTests(unittest.TestCase):
                     transport="localNetwork", tunnel="connected", paired=False
                 ),
             ]}}),
-            {"mobilecli_real_discovered": True},
+            {"mobilecli_real_discovered": True, "mobilecli_real_count": 1},
         )
         self.assertFalse(result["wireless_discovery_candidate"])
 
@@ -74,9 +75,39 @@ class WirelessReadinessTests(unittest.TestCase):
             coredevice_summary({"result": {"devices": [
                 example_device(transport="usb", tunnel="connected")
             ]}}),
-            {"mobilecli_real_discovered": True},
+            {"mobilecli_real_discovered": True, "mobilecli_real_count": 1},
         )
         self.assertFalse(result["wireless_discovery_candidate"])
+
+    def test_ipad_and_unknown_device_type_are_not_iphones(self):
+        for kind in ("iPad", None):
+            with self.subTest(kind=kind):
+                result = coredevice_summary({"result": {"devices": [
+                    example_device(kind=kind, transport="localNetwork", tunnel="connected")
+                ]}})
+                self.assertFalse(result["physical_registered"])
+                self.assertFalse(readiness(result, {"mobilecli_real_discovered": True,
+                                                    "mobilecli_real_count": 1})["wireless_discovery_candidate"])
+
+    def test_multiple_or_untyped_candidates_fail_closed(self):
+        phone = example_device(transport="localNetwork", tunnel="connected")
+        for count in (2, None, True):
+            with self.subTest(count=count):
+                result = coredevice_summary({"result": {"devices": [phone]}})
+                self.assertFalse(readiness(result, {"mobilecli_real_discovered": True,
+                                                    "mobilecli_real_count": count})["wireless_discovery_candidate"])
+        result = coredevice_summary({"result": {"devices": [phone, phone]}})
+        self.assertEqual(result["physical_wireless_iphone_count"], 2)
+        self.assertFalse(readiness(result, {"mobilecli_real_discovered": True,
+                                            "mobilecli_real_count": 1})["wireless_discovery_candidate"])
+
+    def test_malformed_nested_coredevice_data_fails_closed(self):
+        for value in (None, {"result": "bad"}, {"result": {"devices": "bad"}},
+                      {"result": {"devices": ["bad"]}},
+                      {"result": {"devices": [{"hardwareProperties": "bad"}]}}):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    coredevice_summary(value)
 
     def test_invalid_mobilecli_payload_fails_closed(self):
         with self.assertRaises(ValueError):
