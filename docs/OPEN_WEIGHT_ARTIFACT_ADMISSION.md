@@ -33,7 +33,11 @@ A model ID must use a canonical `publisher/model-name` identity (two nonempty se
 The JSON parser **rejects duplicate object keys** even when repeated values match. A manifest with duplicate member names is not an unambiguous six-field contract; do not rely on parser-specific first-value/last-value behavior.
 
 Refuse invalid identity, unpinned revision, missing license review, nonregular
-or symlinked model file, unexpected filename/size, or SHA-256 mismatch.
+or symlinked manifest or model file, unexpected filename/size, or SHA-256 mismatch.
+The manifest is bounded to 16 KiB; the model read is bounded to the pinned size
+plus one extra-byte check. Nonblocking, no-follow opens and descriptor checks
+reject FIFOs and obvious concurrent modification/replacement instead of waiting
+for an unbounded stream.
 A passed verifier proves **only** that the local bytes match the supplied
 manifest; it does not prove the upstream origin of the supplied hash, license
 validity, model trustworthiness, compatibility, device RAM feasibility, or

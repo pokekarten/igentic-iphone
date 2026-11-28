@@ -1,12 +1,12 @@
 # Real-Device Validation Checklist
 
-Last updated: 2026-06-19
+Last updated: 2026-11-28 (consolidated iOS 27 candidate)
 
 ## Purpose
 
 This checklist prepares a repeatable, privacy-safe real-iPhone validation run for the iGentic diagnostic shell. It does not claim that a physical-device test has happened.
 
-The current repository contains a tested Swift package with an `AgentCore` library and an `iGenticApp` SwiftUI library. A physical iPhone run additionally requires an installable Xcode app target, Apple signing and a connected test device. Those steps are a separate human-device boundary.
+The consolidated iOS 27 track contains a Swift package with `AgentCore` and `iGenticApp`, plus the installable `app/iGenticDiagnostics/iGenticDiagnostics.xcodeproj`. The actual device build still requires local Apple signing and a paired iPhone. The older `main` baseline may not contain the consolidated capabilities; record the exact tested commit and do not infer them from branch names. The latest status belongs in [Issue #418](https://github.com/pokekarten/igentic-iphone/issues/418).
 
 ## Evidence states
 
@@ -45,8 +45,9 @@ Before a physical-device test can start, confirm:
 
 - [ ] An installable iOS app target exists in Xcode.
 - [ ] The app target imports the `iGenticApp` package product.
-- [ ] The app root presents `DiagnosticView` only.
-- [ ] The target contains no networking, provider, model-call, App-Intent or persistence capability.
+- [ ] The app root presents `DiagnosticView` with the current approval policy, agent navigation and bounded app-owned handoff routes.
+- [ ] Review the declared permissions and App Intents for the exact build. Only invoke the specific route under test; local persistence, speech, model proposals and optional transport paths are separate capabilities.
+- [ ] Verify native `extract.actionsdata` with both `scripts/shortcuts/status_loop_factory.py --metadata` checks (kinds `status-loop` and `agent-result`).
 - [ ] A unique bundle identifier is selected.
 - [ ] An Apple Developer Team is selected locally in Xcode.
 - [ ] Signing files, provisioning profiles and account identifiers are not committed.
@@ -124,14 +125,30 @@ Checklist:
 
 ## 7. Privacy and network boundary
 
-- [ ] No authentication prompt appears.
-- [ ] No contacts, photos, calendar, reminders, health or location permission is requested.
-- [ ] No external provider is configured.
+For the initial local diagnostic smoke, no authentication, external model or new permissions are needed. Later opt-in capability checks are separate.
+
+- [ ] No unexpected authentication or permission prompt appears during the local diagnostic smoke.
+- [ ] Microphone/speech or Reminders permissions are only requested by their specific, explicitly initiated features; never grant them merely to pass this checklist.
+- [ ] No external provider is configured or invoked in the local-only tests.
 - [ ] No secret or API key is required.
 - [ ] No real private data is entered.
 - [ ] Any network observation is described honestly; absence of observed traffic is not a formal network audit.
 
-## 8. Qualitative performance record
+## 8. Actual system-loop acceptance (separate from app launch)
+
+Use the existing [Shortcut factory](../scripts/shortcuts/README.md), [ChatGPT Shortcut exchange contract](architecture/IGENTIC_SHORTCUTS_CHATGPT_NO_API_LOOP.md), and [integration evidence](INTEGRATED_IPHONE_ACCEPTANCE.md). Record each path separately on the exact signed build. Do not retry an uncertain side effect or expose raw user text, task IDs, account IDs, signing identifiers or protected files in public evidence.
+
+- [ ] Device readiness: paired iOS iPhone and CoreDevice tunnel, Developer Mode and local signing independently verified.
+- [ ] Local status-loop candidate: owner reviews/imports the signed Shortcut; two fresh synthetic runs reach a visible finished result, each correlated with its own local task ID and independent checkpoint. Record correlation as a boolean only.
+- [ ] Native agent-result Shortcut: observe the displayed result separately from the durable diagnostic journal; test a restart/interruption without blindly repeating an unknown invocation.
+- [ ] Apple Shortcuts → ChatGPT extension → iGentic: with explicit owner/provider consent, use a fixed synthetic prompt, observe a matching result in the review-only inbox, reject stale/wrong/duplicate IDs, and confirm no real write or automatic export occurred.
+- [ ] Siri-first entry: invoke the configured named Shortcut and independently observe a fresh correlated result.
+- [ ] Private ChatGPT Site/MCP handoff: independently verify authenticated task/result correlation, including wrong owner, swapped/expired/repeated receipts and no success on unknown delivery. Manual links, fixture receipts and local debug probes do not count as a real account-to-device loop.
+- [ ] German offline dictation: explicitly start capture with installed local language assets and network disabled; verify permission denial, interruption, stop, 30-second limit, late callback rejection, TTS recovery and no automatic restart or export. Check [dictation contract](reports/OFFLINE_IOS_DICTATION_V0.md).
+- [ ] Local note/workspace and Shortcut stores: verify protection during device lock, no save without review, and no loss of existing content on rejected replacement. Use only synthetic notes.
+- [ ] If model execution is separately authorized, run the pinned candidates under the [physical benchmark protocol](model-research/PHYSICAL_MODEL_BENCHMARK_V1.md). Record actual measurements, not estimated temperatures or inferred memory use.
+
+## 9. Qualitative performance record
 
 Do not publish unsupported benchmark claims. Record only dated observations such as:
 
@@ -143,7 +160,7 @@ Do not publish unsupported benchmark claims. Record only dated observations such
 
 Never infer production readiness from one device run.
 
-## 9. Completion rule
+## 10. Completion rule
 
 A real-device validation result may be called complete only when:
 
@@ -154,4 +171,4 @@ A real-device validation result may be called complete only when:
 - failures and unavailable prerequisites are preserved rather than hidden,
 - the completed report uses `docs/reports/iphone-air-validation-template.md`.
 
-Until then, project state must say `real-device validation pending`.
+Until the relevant system-loop rows are observed, describe the exact capability as `not-verified` or `partial`. A diagnostic-smoke pass never upgrades another route to a physical pass.

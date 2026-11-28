@@ -16,10 +16,42 @@ from pathlib import Path
 REQUIRED_FIELDS = {"model_id", "filename", "sha256", "size_bytes", "source_revision", "license_reviewed"}
 HASH_RE = re.compile(r"[0-9a-f]{64}\Z")
 REV_RE = re.compile(r"[0-9a-f]{40}\Z")
+MAX_MANIFEST_BYTES = 16_384
 
 
 class ArtifactRejected(ValueError):
     """Non-actionable artifact; no inference is authorized."""
+
+
+def stable_metadata(value):
+    return (value.st_dev, value.st_ino, value.st_mode, value.st_size,
+            value.st_mtime_ns, value.st_ctime_ns)
+
+
+def open_regular(path):
+    # Never block on a FIFO or follow a replaced symlink. Inspect the opened
+    # descriptor, not a path that may have changed between lstat and open.
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    try:
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode):
+            raise ArtifactRejected("not a regular file")
+        return fd, opened
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def read_manifest(path):
+    fd, opened = open_regular(path)
+    with os.fdopen(fd, "rb") as source:
+        if not 0 < opened.st_size <= MAX_MANIFEST_BYTES:
+            raise ArtifactRejected("invalid manifest size")
+        data = source.read(MAX_MANIFEST_BYTES + 1)
+        if (len(data) != opened.st_size or
+                stable_metadata(os.fstat(source.fileno())) != stable_metadata(opened)):
+            raise ArtifactRejected("manifest changed while reading")
+    return data.decode("utf-8")
 
 
 def verify(manifest_path: Path, model_directory: Path) -> dict:
@@ -33,7 +65,7 @@ def verify(manifest_path: Path, model_directory: Path) -> dict:
 
     try:
         manifest = json.loads(
-            manifest_path.read_text(encoding="utf-8"),
+            read_manifest(manifest_path),
             object_pairs_hook=reject_duplicate_keys,
         )
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
@@ -67,23 +99,24 @@ def verify(manifest_path: Path, model_directory: Path) -> dict:
         raise ArtifactRejected("invalid model directory")
     file_path = model_directory / filename
     try:
-        metadata = file_path.lstat()
-        if not stat.S_ISREG(metadata.st_mode) or metadata.st_size != size_bytes:
-            raise ArtifactRejected("not a regular file of expected size")
         digest = hashlib.sha256()
-        # O_NOFOLLOW prevents a symlink swap between lstat and open.
-        fd = os.open(file_path, os.O_RDONLY | os.O_NOFOLLOW)
+        fd, opened = open_regular(file_path)
         with os.fdopen(fd, "rb") as model_file:
-            opened = os.fstat(model_file.fileno())
-            if (not stat.S_ISREG(opened.st_mode)
-                    or opened.st_dev != metadata.st_dev
-                    or opened.st_ino != metadata.st_ino
-                    or opened.st_size != size_bytes):
-                raise ArtifactRejected("artifact changed before verification")
-            while chunk := model_file.read(1024 * 1024):
+            if opened.st_size != size_bytes:
+                raise ArtifactRejected("not a regular file of expected size")
+            remaining = size_bytes
+            while remaining:
+                chunk = model_file.read(min(remaining, 1024 * 1024))
+                if not chunk:
+                    raise ArtifactRejected("artifact truncated while verifying")
                 digest.update(chunk)
-            if os.fstat(model_file.fileno()).st_size != size_bytes:
-                raise ArtifactRejected("artifact size changed while verifying")
+                remaining -= len(chunk)
+            if model_file.read(1) or stable_metadata(os.fstat(model_file.fileno())) != stable_metadata(opened):
+                raise ArtifactRejected("artifact changed while verifying")
+            # Refuse a pathname replacement while hashing. This is a bounded
+            # verification observation, not an immutable runtime lease.
+            if stable_metadata(file_path.lstat()) != stable_metadata(opened):
+                raise ArtifactRejected("artifact replaced while verifying")
     except OSError as exc:
         raise ArtifactRejected("artifact inaccessible") from exc
     if digest.hexdigest() != sha256:

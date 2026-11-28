@@ -1,5 +1,8 @@
 import hashlib
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -90,6 +93,33 @@ class OpenWeightArtifactVerificationTests(unittest.TestCase):
         self.manifest_path.write_text(duplicate)
         with self.assertRaisesRegex(ArtifactRejected, "duplicate manifest field"):
             verify(self.manifest_path, self.directory)
+
+    def test_manifest_fifo_and_symlink_are_rejected_without_hanging(self):
+        self.manifest_path.unlink()
+        os.mkfifo(self.manifest_path)
+        self.assert_cli_rejects_promptly()
+        self.manifest_path.unlink()
+        actual = self.root / "actual-manifest.json"
+        actual.write_text(json.dumps(self.manifest))
+        self.manifest_path.symlink_to(actual)
+        self.assert_cli_rejects_promptly()
+
+    def test_model_fifo_is_rejected_without_hanging(self):
+        self.model.unlink()
+        os.mkfifo(self.model)
+        self.assert_cli_rejects_promptly()
+
+    def test_manifest_size_bound(self):
+        self.manifest_path.write_bytes(json.dumps(self.manifest).encode("utf-8") + b" " * 16_385)
+        with self.assertRaisesRegex(ArtifactRejected, "manifest size"):
+            verify(self.manifest_path, self.directory)
+
+    def assert_cli_rejects_promptly(self):
+        result = subprocess.run([sys.executable, str(Path(__file__).with_name("verify_open_weight_artifact.py")),
+                                 "--manifest", str(self.manifest_path), "--model-directory", str(self.directory)],
+                                capture_output=True, text=True, timeout=3)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIs(json.loads(result.stdout)["verified"], False)
 
     def test_rejects_undeclared_manifest_fields(self):
         self.manifest["download_url"] = "https://example.org/evil"
