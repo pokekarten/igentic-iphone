@@ -17,23 +17,35 @@ import tempfile
 
 
 def coredevice_summary(payload: dict) -> dict:
-    physical = [
-        device for device in payload.get("result", {}).get("devices", [])
-        if device.get("hardwareProperties", {}).get("platform") == "iOS"
-        and device.get("hardwareProperties", {}).get("reality") == "physical"
-    ]
-    connections = [device.get("connectionProperties", {}) for device in physical]
+    if not isinstance(payload, dict) or not isinstance(payload.get("result", {}), dict):
+        raise ValueError("Invalid CoreDevice response")
+    rows = payload.get("result", {}).get("devices", [])
+    if not isinstance(rows, list):
+        raise ValueError("Invalid CoreDevice device list")
+    connections = []
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("Invalid CoreDevice device entry")
+        hardware = row.get("hardwareProperties", {})
+        connection = row.get("connectionProperties", {})
+        if not isinstance(hardware, dict) or not isinstance(connection, dict):
+            raise ValueError("Invalid CoreDevice nested device fields")
+        if (hardware.get("platform") == "iOS"
+                and hardware.get("reality") == "physical"
+                and hardware.get("deviceType") == "iPhone"):
+            connections.append(connection)
     # A candidate must satisfy every requirement on one physical device.
     # Combining properties from separate devices would be a false positive.
-    wireless_paired_tunnel = any(
+    wireless_paired_tunnel_count = sum(
         c.get("pairingState") == "paired"
         and c.get("transportType") == "localNetwork"
         and c.get("tunnelState") in ("connected", "available", "active")
         for c in connections
     )
     return {
-        "physical_wireless_tunnel_paired": wireless_paired_tunnel,
-        "physical_registered": bool(physical),
+        "physical_wireless_tunnel_paired": wireless_paired_tunnel_count > 0,
+        "physical_wireless_iphone_count": wireless_paired_tunnel_count,
+        "physical_registered": bool(connections),
         "physical_paired": any(c.get("pairingState") == "paired" for c in connections),
         "physical_network_transport": any(
             c.get("transportType") == "localNetwork" for c in connections
@@ -105,9 +117,14 @@ def mobilecli_probe() -> dict:
 
 
 def readiness(coredevice: dict, mobilecli: dict) -> dict:
+    core_count = coredevice.get("physical_wireless_iphone_count")
+    cli_count = mobilecli.get("mobilecli_real_count")
     discoverable = (
-        coredevice.get("physical_wireless_tunnel_paired") is True
+        type(core_count) is int and core_count == 1
+        and type(cli_count) is int and cli_count == 1
+        and coredevice.get("physical_wireless_tunnel_paired") is True
         and mobilecli.get("mobilecli_real_discovered") is True
+        and "error" not in coredevice and "error" not in mobilecli
     )
     return {
         "coredevice": coredevice,
@@ -115,7 +132,7 @@ def readiness(coredevice: dict, mobilecli: dict) -> dict:
         "wireless_discovery_candidate": discoverable,
         "wireless_screen_control_verified": False,
         "note": (
-            "Discovery only. A separate, explicitly authorized no-cable "
+            "Single-candidate discovery only; cross-tool identity is not proven. A separate, explicitly authorized no-cable "
             "screenshot/UI-tree/tap test is required for control proof."
         ),
     }

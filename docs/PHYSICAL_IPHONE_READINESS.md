@@ -35,6 +35,23 @@ These require the owner's participation and must not be bypassed by scripts.
 After the owner resolves any device-side prompt, rerun the readiness
 check, then separately attempt a **signed** development-device build.
 
+## Optional USB and Wi-Fi discovery checks
+
+```bash
+python3 scripts/iphone_usb_readiness.py --require-usb-candidate
+python3 scripts/iphone_wireless_readiness.py --require-wireless-candidate
+python3 -m unittest discover -s scripts -p 'test_iphone_*_readiness.py'
+```
+
+These narrower probes additionally require an existing MobileCLI installation or
+cached package; missing dependencies are reported, not automatically installed.
+For a Wi-Fi candidate, CoreDevice must report exactly one paired physical iPhone
+with an available local-network tunnel, and MobileCLI must report exactly one
+real iOS device. iPads, simulators, missing device types, ambiguous counts and
+malformed responses do not establish readiness. The two counts do not prove
+cross-tool identity: verify the authorized target privately before any device
+operation. No discovery result establishes UI control or authorization.
+
 All examples/tests use synthetic identifiers and do not capture raw
 `devicectl` output in repo artifacts. CI may run the parser tests on
 Linux or macOS without attached iPhone hardware.
