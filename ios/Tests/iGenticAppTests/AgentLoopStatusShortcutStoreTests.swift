@@ -544,6 +544,36 @@ final class AgentLoopStatusShortcutStoreTests: XCTestCase {
         }
     }
 
+    func testDeadlineBeforeNativeReadSuppressesReader() async throws {
+        try await MainActor.run {
+            for nextAge in [AgentLoopStatusShortcutStore.ttl, 29, Double.nan] {
+                let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                defer { try? FileManager.default.removeItem(at: dir) }
+                let start = Date(timeIntervalSince1970: 1_800_000_000)
+                var ages = [0.0, 30.0, nextAge]
+                let file = dir.appendingPathComponent("journal.json")
+                let store = AgentLoopStatusShortcutStore(fileURL: file, clock: {
+                    start.addingTimeInterval(ages.isEmpty ? nextAge : ages.removeFirst())
+                })
+                let id = try XCTUnwrap(jsonDictionary(store.begin())["taskId"] as? String)
+                var reads = 0
+                XCTAssertThrowsError(try store.advance(taskID: id,
+                    modelReply: #"{"action":"status.read"}"#,
+                    statusReader: { reads += 1; return demoShortcutsStatus() })) {
+                    XCTAssertEqual($0 as? AgentLoopStatusShortcutError, .expired)
+                }
+                XCTAssertEqual(reads, 0)
+                XCTAssertEqual(try store.stageForOwner(), .readAttempted)
+                XCTAssertThrowsError(try store.advance(taskID: id,
+                    modelReply: #"{"action":"status.read"}"#,
+                    statusReader: { reads += 1; return demoShortcutsStatus() })) {
+                    XCTAssertEqual($0 as? AgentLoopStatusShortcutError, .uncertainRead)
+                }
+                XCTAssertEqual(reads, 0)
+            }
+        }
+    }
+
     func testExpiredUncertainReadMustNotBeRelabelledAsNeverRun() async throws {
         try await MainActor.run {
             let dir = FileManager.default.temporaryDirectory
