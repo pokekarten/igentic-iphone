@@ -54,3 +54,25 @@ Die Simulator-Korrektur verwendet activate() im Warmstart-Handoff-Test, schließ
 - Der bestehende Agent-Result-Kurzbefehl enthält eine „Unknown Action“ aus dem nicht passenden lokalen Shortcuts-Editor. Der native Apple-App-Intent wurde auf dem iPhone dennoch durch den Kurzbefehl ausgeführt und sein Journal unabhängig geprüft. Die Mac-Editoransicht allein entscheidet nicht über die iPhone-Ausführung.
 
 **Zusätzlicher Abschlussstatus:** Physischer Agent-Result-Auftrag: OBSERVED, abgeschlossen, vier Journal-Schritte. Sichtbare Ausgabe: UNKNOWN. Status-Loop-Mac-Import: OBSERVED. Status-Loop-Start auf iPhone: UNKNOWN, kein frischer Abschluss. iCloud-Upload: nicht verifiziert. Siri: nicht getestet. Simulator-CI-Fix für #433: beim letzten Live-Abruf noch laufend.
+
+## Installation der zwei App-Varianten – 28.11.2026
+
+**Quellstand:** PR #436 stand live auf `9d74ee52935ed94f755cc7a497a86c25c625e970` gegen `main`. Die fünf vom Besitzer angegebenen Commits bilden eine lückenlose Folge direkt nach diesem Head. Getestet wurde der resultierende Stand `f34199a445988d4fc75ffc2409a1510530dc98b1` in einem separaten detached Worktree. Die fünf Commits wurden nicht in PR #436 gemergt oder gepusht.
+
+| Prüfung | Ergebnis | Status |
+|---|---|---|
+| PR #436 Checks am Ausgangshead | Alle gelisteten Checks bestanden, einschließlich Simulator-UI und optionalem unsigned MLX-Build. Diese CI bezog sich auf den früheren Head. | AUTOMATED, älterer SHA |
+| Basis-App Build | Xcode 27.2, physisches iPhone-Ziel, vorhandene lokale Apple-Entwicklungssignierung. Build und Codesignatur erfolgreich. Bundle `de.bos.neoagent.igenticdiagnostics`, Version 0.1 (1), 8,6 MB. | AUTOMATED |
+| Basis-App Installation und Start | Über CoreDevice WLAN-Tunnel als Update installiert und gestartet. Vorhandene Modell-Lab-App blieb vorhanden. | OBSERVED |
+| MLX Projektgenerator | `python3 scripts/prepare_native_mlx_preview.py` erzeugte das isolierte Preview-Projekt. Generator-Fixtures 3/3 bestanden. Eigene Bundle-ID `de.bos.neoagent.igenticdiagnostics.mlxpreview`, URL-Schema der Basis-App nicht übernommen. | AUTOMATED |
+| MLX Preview Build | Lokaler Xcode-iPhoneOS-Build mit nativen MLX- und Metal-Abhängigkeiten. Build und Codesignatur mit vorhandenem lokalen Entwicklungsteam erfolgreich. App-Größe 83 MB. Version 0.1 (1). | AUTOMATED |
+| MLX Preview Installation und Start | Als getrennte App über CoreDevice installiert. Prozessstart erfolgreich. Basis-App, Preview und bestehendes Model Lab waren anschließend parallel in der App-Liste vorhanden. | OBSERVED |
+| WLAN-Verbindung | Nach Installationen CoreDevice-Details erneut lesbar. Transport `localNetwork`, Tunnel `connected`. WLAN blieb aktiv. | OBSERVED |
+| Swift Suite | `swift test --jobs 2`: 374 Tests, 0 Fehler. `swift build --jobs 2` erfolgreich. SwiftPM erzeugte `ios/.build` im Checkout, was den Repo-Strukturvalidator zunächst scheitern ließ. Das lokale Build-Artefakt wurde entfernt. Finale Struktur- und iOS-27-Prüfungen bestanden. | AUTOMATED |
+| Python und Shortcut-Fixtures | Skript-Suite 271 Tests bestanden. Shortcut-Fixtures 19 Tests bestanden. | AUTOMATED |
+| Verifizierte Qwen3 0.6B Gewichte | Das App-Manifest erwartet neun exakt gepinnte Dateien mit einem Gewicht von 335450584 Bytes. In den untersuchten lokalen Modell-Lab- und Entwicklungsablagen wurde kein vollständiger passender Artefakt gefunden. Keine Gewichte importiert oder heruntergeladen. | NOT_AVAILABLE |
+| Inferenz in den neuen zwei App-Builds | Builds gestartet, aber Apple Foundation Models und Qwen-MLX-Inferenz in diesen neuen Bundle-IDs nicht separat ausgeführt. Vorhandene physische MLX-Messungen gehören dem separat installierten Model Lab. | NOT RUN |
+| XCTest/XCUITest am neuen kombinierten Head | Nicht erneut ausgeführt. Live-CI des PR gilt für den früheren Head. | NOT RUN |
+| Siri, Shortcut-Sync, vollständiger Offline-Test | In diesem Installationslauf nicht erneut verifiziert. | NOT RUN |
+
+Der MLX Preview Build kompilierte den MLX Stack lokal und benötigte mehrere Minuten. Xcode-Paketquellen lagen separat unter `/tmp/igentic-f34199-build`. Es wurden keine Modellgewichte geladen oder heruntergeladen.
