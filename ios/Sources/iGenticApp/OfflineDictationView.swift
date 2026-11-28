@@ -21,7 +21,10 @@ private final class OfflineDictationController: ObservableObject {
     private var generation = UUID()
     // Deactivate the shared app audio session only when our own capture
     // actually activated it. Visiting a screen must not disturb other audio.
+    private static var captureLease = OfflineAudioCaptureLease()
+    private var captureLeaseID: UUID?
     private var audioSessionActivated = false
+    private var activationAttempted = false
     private typealias AudioConfiguration = (
         category: AVAudioSession.Category,
         mode: AVAudioSession.Mode,
@@ -94,6 +97,14 @@ private final class OfflineDictationController: ObservableObject {
             return
         }
 
+        guard Self.captureLease.acquire(id) else {
+            status = Self.captureLease.quarantined
+                ? "Audio-Session-Zustand unklar. Bitte App vollständig neu starten."
+                : "Eine andere lokale Aufnahme verwendet die Audio-Session."
+            return
+        }
+        captureLeaseID = id
+
         let session = AVAudioSession.sharedInstance()
         let newEngine = AVAudioEngine()
         let request = SFSpeechAudioBufferRecognitionRequest()
@@ -102,10 +113,10 @@ private final class OfflineDictationController: ObservableObject {
         transcript = ""
         status = "Mikrofon wird gestartet."
         do {
-            let previous = configuration(session)
+            previousAudioConfiguration = configuration(session)
             try session.setCategory(.record, mode: .measurement, options: .duckOthers)
-            previousAudioConfiguration = previous
             captureAudioConfiguration = configuration(session)
+            activationAttempted = true
             try session.setActive(true)
             audioSessionActivated = true
             captureAudioConfiguration = configuration(session)
@@ -168,7 +179,7 @@ private final class OfflineDictationController: ObservableObject {
             hasEngine: engine != nil,
             hasRecognitionTask: recognitionTask != nil,
             hasRequest: speechRequest != nil,
-            ownsAudioSession: audioSessionActivated
+            ownsAudioSession: audioSessionActivated || captureLeaseID != nil
         ) else { return }
         if stop() {
             status = "Aufnahme bei Unterbrechung der App beendet."
@@ -187,7 +198,7 @@ private final class OfflineDictationController: ObservableObject {
             hasEngine: engine != nil,
             hasRecognitionTask: recognitionTask != nil,
             hasRequest: speechRequest != nil,
-            ownsAudioSession: audioSessionActivated
+            ownsAudioSession: audioSessionActivated || captureLeaseID != nil
         ) else { return true }
         // Invalidate late recognition callbacks, including post-stop final text.
         generation = UUID()
@@ -205,6 +216,28 @@ private final class OfflineDictationController: ObservableObject {
         recording = false
         // The pending authorization continuation still owns the startup slot.
         // Only start()'s defer releases it; never allow overlapping prompts.
+        // Permission cancellation does not own or modify the audio session.
+        guard let leaseID = captureLeaseID else {
+            status = transcript.isEmpty ? "Aufnahme beendet – kein Text erkannt." : "Aufnahme beendet. Text kann kopiert werden."
+            return true
+        }
+        var cleanupConfirmed = false
+        defer {
+            Self.captureLease.release(leaseID, cleanupConfirmed: cleanupConfirmed)
+            captureLeaseID = nil
+            audioSessionActivated = false
+            activationAttempted = false
+            previousAudioConfiguration = nil
+            captureAudioConfiguration = nil
+        }
+        guard Self.captureLease.owns(leaseID) else {
+            status = "Aufnahme beendet. Audio-Session gehört nicht mehr dieser Aufnahme."
+            return false
+        }
+        guard previousAudioConfiguration == nil || captureAudioConfiguration != nil else {
+            status = "Aufnahme beendet. Änderung der Audio-Session nicht bestätigt; bitte App neu starten."
+            return false
+        }
         let session = AVAudioSession.sharedInstance()
         let current = configuration(session)
         let capture = captureAudioConfiguration
@@ -215,11 +248,6 @@ private final class OfflineDictationController: ObservableObject {
             modeMatches: capture.map { $0.mode == current.mode } ?? false,
             optionsMatch: capture.map { $0.options == current.options } ?? false
         )
-        defer {
-            audioSessionActivated = false
-            previousAudioConfiguration = nil
-            captureAudioConfiguration = nil
-        }
         do {
             switch decision {
             case .none:
@@ -249,6 +277,13 @@ private final class OfflineDictationController: ObservableObject {
             status = "Aufnahme beendet. Audio-Session-Bereinigung fehlgeschlagen; kein automatischer Neuversuch."
             return false
         }
+        // A failed activation has no confirmed active-state receipt, even
+        // when category restoration succeeded. Never auto-retry capture.
+        guard !activationAttempted || audioSessionActivated else {
+            status = "Aufnahme beendet. Audio-Aktivierung nicht bestätigt; bitte App neu starten."
+            return false
+        }
+        cleanupConfirmed = true
         status = transcript.isEmpty ? "Aufnahme beendet – kein Text erkannt." : "Aufnahme beendet. Text kann kopiert werden."
         return true
     }

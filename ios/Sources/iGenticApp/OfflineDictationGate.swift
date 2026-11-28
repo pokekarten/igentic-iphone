@@ -1,3 +1,30 @@
+import Foundation
+
+/// Process-local cooperative lease for the app's dictation controllers.
+/// An unverified teardown blocks another capture until the process restarts.
+struct OfflineAudioCaptureLease {
+    private(set) var owner: UUID?
+    private(set) var quarantined = false
+
+    mutating func acquire(_ token: UUID) -> Bool {
+        guard owner == nil, !quarantined else { return false }
+        owner = token
+        return true
+    }
+
+    func owns(_ token: UUID) -> Bool {
+        owner == token
+    }
+
+    @discardableResult
+    mutating func release(_ token: UUID, cleanupConfirmed: Bool) -> Bool {
+        guard owns(token) else { return false }
+        owner = nil
+        if !cleanupConfirmed { quarantined = true }
+        return true
+    }
+}
+
 /// Deterministic, cross-platform admission policy for native microphone input.
 /// Neither a model, a Shortcut nor an MCP caller can override this gate.
 public enum OfflineDictationGateDecision: String, Equatable, Sendable {

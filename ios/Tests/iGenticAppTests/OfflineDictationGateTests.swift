@@ -2,6 +2,35 @@ import XCTest
 @testable import iGenticApp
 
 final class OfflineDictationGateTests: XCTestCase {
+    func testCaptureLeaseExcludesSecondOwnerAndStaleRelease() {
+        var lease = OfflineAudioCaptureLease()
+        let first = UUID(), second = UUID()
+        XCTAssertTrue(lease.acquire(first))
+        XCTAssertFalse(lease.acquire(first))
+        XCTAssertFalse(lease.acquire(second))
+        XCTAssertFalse(lease.release(second, cleanupConfirmed: false))
+        XCTAssertTrue(lease.owns(first))
+        XCTAssertFalse(lease.quarantined)
+        XCTAssertTrue(lease.release(first, cleanupConfirmed: true))
+        XCTAssertTrue(lease.acquire(second))
+        XCTAssertFalse(lease.release(first, cleanupConfirmed: true))
+        XCTAssertTrue(lease.owns(second))
+    }
+
+    func testUncertainCleanupQuarantinesCaptureUntilFreshProcessState() {
+        var lease = OfflineAudioCaptureLease()
+        let first = UUID(), second = UUID()
+        XCTAssertTrue(lease.acquire(first))
+        XCTAssertTrue(lease.release(first, cleanupConfirmed: false))
+        XCTAssertNil(lease.owner)
+        XCTAssertTrue(lease.quarantined)
+        XCTAssertFalse(lease.acquire(first))
+        XCTAssertFalse(lease.acquire(second))
+        XCTAssertFalse(lease.release(first, cleanupConfirmed: true))
+        var fresh = OfflineAudioCaptureLease()
+        XCTAssertTrue(fresh.acquire(second))
+    }
+
     func testIdleDismissalDoesNotStopOrDeactivateSharedAudioSession() {
         XCTAssertFalse(OfflineDictationGate.requiresStop(
             recording: false, starting: false, hasEngine: false,

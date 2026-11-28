@@ -53,6 +53,9 @@ public struct OfflineToolsView: View {
 
                     Button("Vorlesen") {
                         speech.stopSpeaking(at: .immediate)
+                        // Let the system manage synthesis separately from the
+                        // process-wide recording session owned by dictation.
+                        speech.usesApplicationAudioSession = false
                         let utterance = AVSpeechUtterance(string: draft)
                         utterance.voice = AVSpeechSynthesisVoice(language: "de-DE")
                         speech.speak(utterance)
