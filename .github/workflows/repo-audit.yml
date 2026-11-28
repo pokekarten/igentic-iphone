@@ -64,8 +64,8 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_restore_offline_npm_cache.py' -v
           python3 -m unittest discover -s scripts -p 'test_tiny_decision*.py' -v
 
-      - name: Test exact offline source export
-        run: python3 -m unittest discover -s scripts -p 'test_export_offline_source.py' -v
+      - name: Test exact offline source export and restore
+        run: python3 -m unittest discover -s scripts -p 'test_*offline_source.py' -v
 
       - name: Verify generated Explore indexes
         run: python3 scripts/build_explore_index.py --check
