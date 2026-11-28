@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 from export_offline_source import export, git
@@ -95,6 +96,23 @@ class RestoreSourceTests(unittest.TestCase):
                 restore(path, digest, self.source, self.tree, self.output)
             self.assertFalse(self.output.exists())
         self.assertFalse((self.root / "escaped").exists())
+
+
+    def test_redirected_parent_cannot_write_outside_destination(self):
+        outside = self.root / "outside"
+        outside.mkdir()
+        original_mkdir = Path.mkdir
+
+        def mkdir(path, *args, **kwargs):
+            original_mkdir(path, *args, **kwargs)
+            if path == self.output and not kwargs.get("exist_ok", False):
+                (path / "dir").symlink_to(outside, target_is_directory=True)
+
+        path, digest = self.bundle()
+        with patch.object(Path, "mkdir", mkdir), self.assertRaises(ValueError):
+            restore(path, digest, self.source, self.tree, self.output)
+        self.assertEqual(list(outside.iterdir()), [])
+        self.assertFalse(self.output.exists())
 
 
 if __name__ == "__main__":

@@ -103,8 +103,12 @@ def restore(artifact, expected_sha, source, tree, output):
     files = read_artifact(artifact, expected_sha, source, tree)
     output.mkdir(mode=0o700, exist_ok=False)
     try:
+        root = output.resolve(strict=True)
         for path, (mode, data) in files.items():
-            target = output.joinpath(*path.split("/"))
+            candidate = root.joinpath(*path.split("/"))
+            target = candidate.resolve()
+            if target != candidate or target == root or not target.is_relative_to(root):
+                raise ValueError("unsafe resolved archive destination")
             target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             with target.open("xb") as stream:
                 stream.write(data)

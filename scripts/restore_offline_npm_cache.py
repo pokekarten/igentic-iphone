@@ -48,6 +48,7 @@ def restore(bundle, expected_sha, lockfile, cache, platform):
     # No pre-existing path, no symlinks, no special files; only npm cache members.
     cache.mkdir(mode=0o700, exist_ok=False)
     try:
+        root = cache.resolve(strict=True)
         seen = set()
         total = 0
         with tarfile.open(fileobj=io.BytesIO(payload), mode="r|gz") as archive:
@@ -60,7 +61,10 @@ def restore(bundle, expected_sha, lockfile, cache, platform):
                         or not (entry.isfile() or entry.isdir())):
                     raise ValueError("unsafe or oversized cache member")
                 seen.add(path)
-                target = cache.joinpath(*path.parts)
+                candidate = root.joinpath(*path.parts)
+                target = candidate.resolve()
+                if target != candidate or target == root or not target.is_relative_to(root):
+                    raise ValueError("unsafe resolved archive destination")
                 if entry.isdir():
                     target.mkdir(mode=0o700, parents=True, exist_ok=True)
                 else:

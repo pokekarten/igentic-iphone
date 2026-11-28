@@ -3,6 +3,7 @@ from pathlib import Path
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 from restore_offline_npm_cache import digest, restore
@@ -64,6 +65,22 @@ class RestoreTests(unittest.TestCase):
                 self.run_restore(extra=entry)
             self.assertFalse(self.cache.exists())
         self.assertFalse((self.root / "escape").exists())
+
+
+    def test_redirected_parent_cannot_write_outside_destination(self):
+        outside = self.root / "outside"
+        outside.mkdir()
+        original_mkdir = Path.mkdir
+
+        def mkdir(path, *args, **kwargs):
+            original_mkdir(path, *args, **kwargs)
+            if path == self.cache and not kwargs.get("exist_ok", False):
+                (path / "_cacache").symlink_to(outside, target_is_directory=True)
+
+        with patch.object(Path, "mkdir", mkdir), self.assertRaises(ValueError):
+            self.run_restore()
+        self.assertEqual(list(outside.iterdir()), [])
+        self.assertFalse(self.cache.exists())
 
 
 if __name__ == "__main__":
