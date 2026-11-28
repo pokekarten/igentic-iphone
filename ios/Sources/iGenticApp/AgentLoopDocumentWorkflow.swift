@@ -62,13 +62,19 @@ public enum AgentLoopDocumentWorkflow {
         guard (1...3).contains(questions.count), questions.allSatisfy(allowedFocus),
               Set(questions).count == questions.count, (1...32).contains(lines.count) else { return [] }
         var ids: [Int] = []
+        var previousAge: TimeInterval = 0
+        func withinBudget() -> Bool {
+            let age = elapsed()
+            guard age.isFinite, age >= previousAge, age < 60 else { return false }
+            previousAge = age
+            return true
+        }
         for question in questions {
             try Task.checkCancellation()
-            guard elapsed().isFinite, (0..<60).contains(elapsed()) else { return [] }
+            guard withinBudget() else { return [] }
             let id = try await choose(question, lines)
             try Task.checkCancellation()
-            guard elapsed().isFinite, (0..<60).contains(elapsed()),
-                  (1...lines.count).contains(id) else { return [] }
+            guard withinBudget(), (1...lines.count).contains(id) else { return [] }
             // The same source line may legitimately answer two questions.
             if !ids.contains(id) { ids.append(id) }
         }
@@ -85,10 +91,13 @@ public enum AgentLoopDocumentWorkflow {
             .init(outcome: outcome, sourceLineCount: count, excerpts: excerpts)
         }
         // Admission deadline, not a promise to interrupt synchronous Vision work.
+        var previousAge: TimeInterval = 0
         func stopped() -> AgentLoopDocumentResult.Outcome? {
             if Task.isCancelled { return .cancelled }
             let age = elapsed()
-            return age.isFinite && age >= 0 && age < 60 ? nil : .expired
+            guard age.isFinite, age >= previousAge, age < 60 else { return .expired }
+            previousAge = age
+            return nil
         }
         if let stop = stopped() { return result(stop) }
         let policy = PolicyEngine().decide(.init(

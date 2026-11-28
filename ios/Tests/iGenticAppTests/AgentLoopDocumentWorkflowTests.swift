@@ -69,6 +69,37 @@ extension AgentLoopDocumentWorkflowTests {
     }
 
     @MainActor
+    func testQuestionClockStartsAtZeroAndIsSampledOncePerBoundary() async throws {
+        var samples = 0
+        let ids = try await AgentLoopDocumentWorkflow.selectPerQuestion(
+            questions: ["Location", "Time"], lines: ["Room Cedar", "14:30"],
+            choose: { question, _ in question == "Location" ? 1 : 2 },
+            elapsed: { defer { samples += 1 }; return Double(samples) })
+        XCTAssertEqual(ids, [1, 2])
+        XCTAssertEqual(samples, 4)
+    }
+
+    @MainActor
+    func testQuestionClockRegressionStopsBeforeSecondCall() async throws {
+        var time = 2.0
+        var calls = 0
+        let ids = try await AgentLoopDocumentWorkflow.selectPerQuestion(
+            questions: ["Location", "Time"], lines: ["Room Cedar", "14:30"],
+            choose: { _, _ in calls += 1; time = 1; return 1 }, elapsed: { time })
+        XCTAssertEqual(calls, 1)
+        XCTAssertTrue(ids.isEmpty)
+    }
+
+    @MainActor
+    func testStandaloneDocumentClockRegressionCannotReturnExcerpts() async {
+        var time = 2.0
+        let result = await AgentLoopDocumentWorkflow.run(recognize: { ["Room Cedar"] },
+            select: { _ in time = 1; return [1] }, elapsed: { time })
+        XCTAssertEqual(result.outcome, .expired)
+        XCTAssertTrue(result.excerpts.isEmpty)
+    }
+
+    @MainActor
     func testQuestionBudgetStopsBeforeSecondModelCall() async throws {
         var time = 1.0
         var calls = 0

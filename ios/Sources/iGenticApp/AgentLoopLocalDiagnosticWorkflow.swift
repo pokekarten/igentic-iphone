@@ -99,10 +99,13 @@ public enum AgentLoopLocalDiagnosticWorkflow {
             .init(outcome: outcome, steps: steps, modelTurns: turns, localReport: report)
         }
         // Admission deadline: a suspended model call can return after the budget.
+        var previousAge: TimeInterval = 0
         func currentFailure() -> AgentLoopDiagnosticReport.Outcome? {
             if Task.isCancelled { return .cancelled }
             let age = elapsed()
-            return age.isFinite && age >= 0 && age < 60 ? nil : .expired
+            guard age.isFinite, age >= previousAge, age < 60 else { return .expired }
+            previousAge = age
+            return nil
         }
         for _ in 0..<(goal.requiredReads.count + 1) {
             if let failure = currentFailure() { return receipt(failure) }
@@ -142,6 +145,8 @@ public enum AgentLoopLocalDiagnosticWorkflow {
                 if let failure = currentFailure() { return receipt(failure) }
                 do { try checkpoint(steps + [step]) } catch { return receipt(.failed) }
                 steps.append(step)
+                // A finish checkpoint alone is not a successful terminal receipt.
+                if let failure = currentFailure() { return receipt(failure) }
                 var text = status.shortcutSummary + "\nLokale KI: " +
                     (readiness ? "bereit" : "nicht bereit") +
                     ". Bericht aus lokal geprüften Werkzeugergebnissen."

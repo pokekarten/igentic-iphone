@@ -199,6 +199,38 @@ extension AgentLoopLocalDiagnosticWorkflowTests {
     }
 
     @MainActor
+    func testFinalCheckpointExpiryAndClockRegressionSuppressReport() async {
+        for age in [60.0, 0.0, Double.nan] {
+            var time = 1.0
+            let result = await AgentLoopLocalDiagnosticWorkflow.runDeterministic(
+                goal: .basic, readStatus: {
+                    .init(batteryFraction: 0.6, lowPowerModeEnabled: false, osVersion: "27")
+                }, checkModel: { false }, elapsed: { time }, checkpoint: { steps in
+                    if steps.last == .finish { time = age }
+                })
+            XCTAssertEqual(result.outcome, .expired)
+            XCTAssertEqual(result.steps, [.readStatus, .checkModel, .finish])
+            XCTAssertNil(result.localReport)
+        }
+    }
+
+    @MainActor
+    func testFinalCheckpointCancellationSuppressesDiagnosticReport() async {
+        let task = Task { @MainActor in
+            await AgentLoopLocalDiagnosticWorkflow.runDeterministic(
+                goal: .basic, readStatus: {
+                    .init(batteryFraction: 0.6, lowPowerModeEnabled: false, osVersion: "27")
+                }, checkModel: { false }, elapsed: { 1 }, checkpoint: { steps in
+                    if steps.last == .finish { withUnsafeCurrentTask { $0?.cancel() } }
+                })
+        }
+        let result = await task.value
+        XCTAssertEqual(result.outcome, .cancelled)
+        XCTAssertEqual(result.steps, [.readStatus, .checkModel, .finish])
+        XCTAssertNil(result.localReport)
+    }
+
+    @MainActor
     func testDeterministicExpiredDoesNotRead() async {
         let result = await AgentLoopLocalDiagnosticWorkflow.runDeterministic(
             goal: .extended, readStatus: {
