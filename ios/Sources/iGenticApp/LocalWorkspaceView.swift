@@ -76,6 +76,8 @@ public struct LocalWorkspaceView: View {
 
                 }
                 #if canImport(Vision) && canImport(FoundationModels)
+                NavigationLink("Mehrere Suchaufträge mit lokaler KI planen") { LocalEvidencePlanView() }
+                    .accessibilityIdentifier("igentic-workspace-agent-plan")
                 TextField("Frage an die gefundenen Quellen", text: $focus)
                     .accessibilityIdentifier("igentic-workspace-agent-focus")
                 Button("Agentenauftrag starten (adaptive Suche + lokale KI)") { startRefinement(nil) }
