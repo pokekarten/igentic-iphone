@@ -9,6 +9,7 @@ struct LocalMixedReadPlanView: View {
     @State private var note = ""
     @State private var plan: LocalMixedReadPlan.Plan?
     @State private var reports: [String] = []
+    @State private var adaptive = false
     @State private var status = "Noch kein Plan."
     @State private var job: Task<Void, Never>?
     @State private var generation = UUID()
@@ -30,6 +31,10 @@ struct LocalMixedReadPlanView: View {
                 Section("Plan bestätigen") {
                     ForEach(Array(plan.operations.enumerated()), id: \.offset) { _, operation in
                         Text(operation == .search ? "Wissenssuche: \(plan.query)" : "Notizübersicht: \(plan.note)")
+                    }
+                    if plan.operations.count == 2 {
+                        Toggle("KI darf zweiten Schritt auslassen", isOn: $adaptive)
+                        Text("Die KI erhält nur Ziel, Werkzeugnamen und Trefferzahlen, keine Quelltexte. Ein früher Stopp beweist nicht, dass das Ziel erfüllt ist.").font(.footnote)
                     }
                     Button("Bestätigten Plan ausführen") { execute(plan) }
                         .accessibilityIdentifier("igentic-mixed-plan-execute")
@@ -76,10 +81,22 @@ struct LocalMixedReadPlanView: View {
 
     private func execute(_ reviewed: LocalMixedReadPlan.Plan) {
         guard job == nil, scenePhase == .active, plan == reviewed else { return }
-        let token = UUID(), workspace = LocalWorkspaceStore.defaultDirectory()
+        let token = UUID(), workspace = LocalWorkspaceStore.defaultDirectory(), allowEarlyFinish = adaptive
         generation = token; plan = nil; reports = []; status = "Lokale Ausführung läuft."
         job = Task { @MainActor in
             defer { job = nil }
+            if allowEarlyFinish && reviewed.operations.count == 2 {
+                do {
+                    let outcome = try await LocalMixedReadPlan.executeAdaptiveOnDevice(reviewed, workspace: workspace, confirmedByOwner: true)
+                    guard !Task.isCancelled, generation == token, scenePhase == .active else { return }
+                    reports = outcome.reports
+                    status = outcome.skipped == nil ? "Plan abgeschlossen. Nichts gespeichert." : "KI hat zweiten Schritt ausgelassen. Zielerfüllung nicht geprüft."
+                } catch {
+                    guard !Task.isCancelled, generation == token, scenePhase == .active else { return }
+                    status = "Plan nicht abgeschlossen. Keine Teilberichte ausgegeben."
+                }
+                return
+            }
             let worker = Task.detached(priority: .userInitiated) {
                 let start = ContinuousClock.now
                 return try LocalMixedReadPlan.execute(reviewed, workspace: workspace, confirmedByOwner: true, elapsed: {
