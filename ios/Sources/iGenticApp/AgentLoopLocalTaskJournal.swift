@@ -116,6 +116,7 @@ final class AgentLoopLocalTaskJournal {
              operation: @MainActor (@MainActor (AgentLoopLocalTaskController.Stage) throws -> Void)
                  async -> AgentLoopLocalTaskController.Result) async throws
         -> AgentLoopLocalTaskController.Result {
+        try Task.checkCancellation()
         let fd = try lock()
         defer { _ = close(fd) }
         let prior = try load()

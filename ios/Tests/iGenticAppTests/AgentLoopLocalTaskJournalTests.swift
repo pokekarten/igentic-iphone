@@ -134,3 +134,23 @@ extension AgentLoopLocalTaskJournalTests {
         XCTAssertEqual(calls, 2)
     }
 }
+
+extension AgentLoopLocalTaskJournalTests {
+    @MainActor
+    func testPrecancelledRunDoesNotCreateJournalDirectory() async {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let journal = AgentLoopLocalTaskJournal(url: dir.appendingPathComponent("task.json"))
+        await Task { @MainActor in
+            withUnsafeCurrentTask { $0?.cancel() }
+            do {
+                _ = try await journal.run { _ in
+                    XCTFail("Cancelled run must not execute")
+                    return .init(outcome: .cancelled, completed: [], localDiagnostics: nil, localExcerpts: [])
+                }
+                XCTFail("Expected cancellation")
+            } catch is CancellationError {} catch { XCTFail("Unexpected error: \(error)") }
+        }.value
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path))
+    }
+}

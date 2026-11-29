@@ -31,11 +31,16 @@ public enum DiagnosticModelRouter {
         // for an attempt that was cancelled before dispatch. Never turn
         // cancellation into unavailability or try another provider.
         try Task.checkCancellation()
+        let result: T
         switch selection {
-        case .apple: return try await apple()
-        case .qwen: return try await qwen()
+        case .apple: result = try await apple()
+        case .qwen: result = try await qwen()
         case .unavailable: return nil
         }
+        // A provider may finish despite cancellation. Do not return its
+        // result to the caller or replay the attempt with another provider.
+        try Task.checkCancellation()
+        return result
     }
 
     #if os(iOS) && canImport(UIKit)

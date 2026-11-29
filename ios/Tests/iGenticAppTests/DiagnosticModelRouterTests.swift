@@ -81,3 +81,30 @@ final class DiagnosticModelRouterTests: XCTestCase {
         XCTAssertEqual(qwen, 1)
     }
 }
+
+extension DiagnosticModelRouterTests {
+    @MainActor
+    func testCancelledProviderResultIsNeverReturnedOrReplayed() async {
+        for selection in [DiagnosticModelRouter.Selection.apple, .qwen] {
+            await Task { @MainActor in
+                var appleCalls = 0, qwenCalls = 0
+                do {
+                    let _: Int? = try await DiagnosticModelRouter.dispatch(selection, apple: {
+                        appleCalls += 1
+                        withUnsafeCurrentTask { $0?.cancel() }
+                        return 1
+                    }, qwen: {
+                        qwenCalls += 1
+                        withUnsafeCurrentTask { $0?.cancel() }
+                        return 2
+                    })
+                    XCTFail("Cancelled provider result must not escape")
+                } catch is CancellationError {} catch {
+                    XCTFail("Unexpected error: \(error)")
+                }
+                XCTAssertEqual(appleCalls, selection == .apple ? 1 : 0)
+                XCTAssertEqual(qwenCalls, selection == .qwen ? 1 : 0)
+            }.value
+        }
+    }
+}
