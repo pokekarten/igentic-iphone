@@ -41,10 +41,16 @@ public struct LocalWorkspaceStore {
     public static let maximumTextBytes = 8192
     private static let maximumDirectoryEntries = 128
     private let directory: URL
+    private let createDirectoryIfMissing: Bool
     private let fileManager = FileManager.default
 
     public init(directory: URL = LocalWorkspaceStore.defaultDirectory()) {
+        self.init(directory: directory, createDirectoryIfMissing: true)
+    }
+
+    init(directory: URL, createDirectoryIfMissing: Bool) {
         self.directory = directory
+        self.createDirectoryIfMissing = createDirectoryIfMissing
     }
 
     public static func defaultDirectory() -> URL {
@@ -196,6 +202,7 @@ public struct LocalWorkspaceStore {
 
     private func ensureDirectory() throws {
         if !fileManager.fileExists(atPath: directory.path) {
+            guard createDirectoryIfMissing else { throw LocalWorkspaceError.unsafeEntry }
             try fileManager.createDirectory(
                 at: directory, withIntermediateDirectories: true,
                 attributes: [.posixPermissions: 0o700]

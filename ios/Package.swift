@@ -9,6 +9,7 @@ let package = Package(
         .macOS(.v14)
     ],
     products: [
+        .executable(name: "iGenticAgentCLI", targets: ["iGenticAgentCLI"]),
         .executable(name: "iGenticPluginPolicy", targets: ["iGenticPluginPolicy"]),
         .library(name: "AgentCore", targets: ["AgentCore"]),
         .library(name: "iGenticApp", targets: ["iGenticApp"]),
@@ -16,6 +17,7 @@ let package = Package(
         .executable(name: "AppleOnDeviceProposalProbe", targets: ["AppleOnDeviceProposalProbe"])
     ],
     targets: [
+        .executableTarget(name: "iGenticAgentCLI", dependencies: ["iGenticApp"]),
         .executableTarget(name: "iGenticPluginPolicy", dependencies: ["AgentCore"]),
         .target(name: "AgentCore"),
         .executableTarget(name: "AppleOnDeviceProposalProbe", dependencies: ["AgentCore"]),
