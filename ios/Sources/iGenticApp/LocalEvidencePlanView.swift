@@ -5,6 +5,7 @@ import Foundation
 /// Foreground-only plan preview. No automatic execution or persistent data.
 struct LocalEvidencePlanView: View {
     @State private var objective = ""
+    @State private var goalOnly = true
     @State private var first = ""
     @State private var second = ""
     @State private var third = ""
@@ -19,13 +20,18 @@ struct LocalEvidencePlanView: View {
         Form {
             Section("Auftrag") {
                 TextField("Ziel", text: $objective)
-                TextField("Suchphrase 1", text: $first)
-                TextField("Suchphrase 2", text: $second)
-                TextField("Suchphrase 3 (optional)", text: $third)
+                Toggle("Suchaufgaben aus dem Ziel ableiten", isOn: $goalOnly)
+                if !goalOnly {
+                    TextField("Suchphrase 1", text: $first)
+                    TextField("Suchphrase 2", text: $second)
+                    TextField("Suchphrase 3 (optional)", text: $third)
+                }
                 Button("Lokalen KI-Plan erstellen") { prepare() }
                     .accessibilityIdentifier("igentic-evidence-plan-prepare")
-                    .disabled(job != nil || scenePhase != .active || objective.isEmpty || first.isEmpty || second.isEmpty)
-                Text("Die KI wählt Reihenfolge und Suchmodus für genau deine Suchphrasen. Erst nach deiner Bestätigung werden lokale Notizen gelesen.")
+                    .disabled(job != nil || scenePhase != .active || objective.isEmpty || (!goalOnly && (first.isEmpty || second.isEmpty)))
+                Text(goalOnly
+                     ? "Die KI wählt bis zu drei Suchphrasen aus den Wörtern deines Ziels. Prüfe den Plan vor dem Lesen lokaler Notizen."
+                     : "Die KI wählt Reihenfolge und Suchmodus für genau deine Suchphrasen. Erst nach deiner Bestätigung werden lokale Notizen gelesen.")
                     .font(.footnote)
             }
             if let plan {
@@ -51,6 +57,7 @@ struct LocalEvidencePlanView: View {
             }
         }
         .navigationTitle("Lokaler KI-Arbeitsplan")
+        .onChange(of: goalOnly) { _, _ in invalidate() }
         .onChange(of: objective) { _, _ in invalidate() }
         .onChange(of: first) { _, _ in invalidate() }
         .onChange(of: second) { _, _ in invalidate() }
@@ -66,14 +73,19 @@ struct LocalEvidencePlanView: View {
 
     private func prepare() {
         guard job == nil, scenePhase == .active else { return }
-        let token = UUID(), goal = objective
+        let token = UUID(), goal = objective, derive = goalOnly
         let queries = third.isEmpty ? [first, second] : [first, second, third]
         generation = token; plan = nil; reports = []
         feedback = "Lokale Planung läuft."
         job = Task { @MainActor in
             defer { job = nil }
             do {
-                let proposed = try await LocalEvidenceModelPlan.prepareOnDevice(objective: goal, queries: queries)
+                let proposed: LocalEvidenceModelPlan.Plan
+                if derive {
+                    proposed = try await LocalEvidenceModelPlan.prepareGoalOnDevice(objective: goal)
+                } else {
+                    proposed = try await LocalEvidenceModelPlan.prepareOnDevice(objective: goal, queries: queries)
+                }
                 guard !Task.isCancelled, generation == token, scenePhase == .active else { return }
                 plan = proposed; feedback = "Plan bereit. Bitte Reihenfolge und Suchmodi prüfen."
             } catch {
