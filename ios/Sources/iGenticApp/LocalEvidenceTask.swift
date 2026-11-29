@@ -41,7 +41,7 @@ public enum LocalEvidenceTask {
                     .init(intent: .findFile, definition: .init(name: "findFile", requiredDataLevel: .contextualPrivateData,
                         actionRisk: .read, description: "Bounded local workspace evidence search"), invoke: { authorizedQuery in
                         try callback(.authorize)
-                        return try retrieve(query: authorizedQuery, mode: mode, store: store, progress: callback)
+                        return try retrieve(query: authorizedQuery, mode: mode, store: store, audit: audit, progress: callback)
                     }, releaseText: { $0.report.text })
                 ])
                 return try executor.execute(.init(userText: query, intent: .findFile,
@@ -59,7 +59,7 @@ public enum LocalEvidenceTask {
     }
 
     private static func retrieve(query: String, mode: Mode, store: LocalWorkspaceStore,
-                                 progress: (Step) throws -> Void) throws -> Retrieval {
+                                 audit: AuditLog, progress: (Step) throws -> Void) throws -> Retrieval {
         var history: [LocalEvidencePlanner.Observation] = []
         var attemptedModes: [Mode] = []
         var evidence: LocalWorkspaceSearch.Report?
@@ -70,7 +70,19 @@ public enum LocalEvidenceTask {
             let action = LocalEvidencePlanner.allowedNext(mode: mode, history: history)
             guard action == .literal || action == .allTerms else { break }
             let report = try LocalWorkspaceSearch.report(query: query,
-                mode: action == .literal ? .literal : .allTerms, store: store)
+                mode: action == .literal ? .literal : .allTerms, store: store,
+                authorizeMatchedNote: { text in
+                    let detection = SensitiveDataDetector().detect(in: text)
+                    let classification = DataClassification.effectiveClassification(
+                        baseClassification: .init(level: .contextualPrivateData, reason: "Local source note"),
+                        detectorResult: detection)
+                    let decision = PolicyEngine().decide(.init(privacyMode: .localOnly,
+                        dataClassification: classification, actionRisk: .read, requestedDelegationTarget: .localDevice,
+                        sensitiveDataFindings: detection.findings))
+                    audit.record(.init(type: decision.isAllowed && !decision.requiresApproval ? .policyDecision : .blocked,
+                        message: "Local evidence source policy checked.", dataSensitivity: classification.level))
+                    guard decision.isAllowed, !decision.requiresApproval else { throw Failure.policyDenied }
+                })
             attemptedModes.append(action == .literal ? .literal : .allTerms)
             history.append(.init(action: action, matched: report.matchingLines, included: report.includedLines))
             evidence = report

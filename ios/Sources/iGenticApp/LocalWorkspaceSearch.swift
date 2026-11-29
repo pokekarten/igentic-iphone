@@ -44,15 +44,17 @@ enum LocalWorkspaceSearch {
 
     /// Explicit owner-requested evidence snapshot. Whole matching source lines,
     /// with names and original line numbers; no model, write, or network.
-    static func report(query: String, mode: Mode = .literal, store: LocalWorkspaceStore) throws -> Report {
+    static func report(query: String, mode: Mode = .literal, store: LocalWorkspaceStore,
+                       authorizeMatchedNote: (String) throws -> Void = { _ in }) throws -> Report {
         try report(query: query, mode: mode, list: { try store.searchNames() },
-                   read: { try store.read(name: $0) })
+                   read: { try store.read(name: $0) }, authorizeMatchedNote: authorizeMatchedNote)
     }
 
     static func report(query: String, mode: Mode = .literal, list: () throws -> [String],
-                       read: (String) throws -> String?) throws -> Report {
+                       read: (String) throws -> String?,
+                       authorizeMatchedNote: (String) throws -> Void = { _ in }) throws -> Report {
         var excerpts: [SourceLine] = []
-        let hits = try scan(query: query, mode: mode, list: list, read: read) { name, number, line in
+        let hits = try scan(query: query, mode: mode, list: list, read: read, authorizeMatchedNote: authorizeMatchedNote) { name, number, line in
             guard excerpts.count < maximumReportLines, line.utf8.count <= maximumReportLineBytes else { return }
             excerpts.append(.init(name: name, number: number, text: line))
         }
@@ -64,6 +66,7 @@ enum LocalWorkspaceSearch {
 
     private static func scan(query: String, mode: Mode, list: () throws -> [String],
                              read: (String) throws -> String?,
+                             authorizeMatchedNote: (String) throws -> Void = { _ in },
                              collect: ((String, Int, String) -> Void)?) throws -> [Hit] {
         let (phrase, terms) = try validateQuery(query, mode: mode)
         let names = try list()
@@ -90,6 +93,8 @@ enum LocalWorkspaceSearch {
                 }
             }
             guard !matchedIndices.isEmpty, mode == .literal || found == terms else { continue }
+            // Authorize the complete matching note before any counts or excerpts contribute.
+            try authorizeMatchedNote(text)
             hits.append(.init(name: name, matchingLines: matchedIndices.count))
             if let collect {
                 for index in matchedIndices { collect(name, index + 1, String(lines[index])) }
