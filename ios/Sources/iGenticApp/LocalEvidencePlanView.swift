@@ -62,6 +62,9 @@ struct LocalEvidencePlanView: View {
                 Section("Arbeitsbericht als neue Notiz") {
                     TextField("Name", text: $reportName)
                         .accessibilityIdentifier("igentic-plan-report-name")
+                    Button("Quellen erneut prüfen") { verifySources() }
+                        .accessibilityIdentifier("igentic-plan-report-verify")
+                        .disabled(job != nil || scenePhase != .active)
                     Button("Berichtsvorschau erstellen") { prepareReport() }
                         .accessibilityIdentifier("igentic-plan-report-preview")
                         .disabled(job != nil || scenePhase != .active)
@@ -116,6 +119,14 @@ struct LocalEvidencePlanView: View {
                 feedback = "Kein gültiger Plan. Prüfe Eingabe und lokale Modellverfügbarkeit."
             }
         }
+    }
+
+    private func verifySources() {
+        guard job == nil, scenePhase == .active else { return }
+        do {
+            let check = try LocalEvidenceVerification.verify(reports, workspace: LocalWorkspaceStore.defaultDirectory())
+            saveFeedback = "Quellenprüfung: \(check.unchanged) von \(check.checked) Zitaten unverändert; \(check.changedOrMissing) verändert oder nicht vorhanden. Momentaufnahme."
+        } catch { saveFeedback = "Quellenprüfung nicht abgeschlossen." }
     }
 
     private func prepareReport() {
