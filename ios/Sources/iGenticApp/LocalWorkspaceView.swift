@@ -13,6 +13,12 @@ public struct LocalWorkspaceView: View {
     @State private var searchHits: [LocalWorkspaceSearch.Hit]?
     @State private var searchStatus: String?
     @State private var report: LocalWorkspaceSearch.Report?
+    @State private var focus = ""
+    @State private var refined: LocalWorkspaceSearch.Report?
+    @State private var refinementStatus: String?
+    @State private var job: Task<Void, Never>?
+    @State private var generation = UUID()
+    @Environment(\.scenePhase) private var scenePhase
 
     public init() {}
 
@@ -27,7 +33,7 @@ public struct LocalWorkspaceView: View {
                 }
                 .accessibilityIdentifier("igentic-workspace-search-mode")
                 Button("Eigene Notizen durchsuchen") {
-                    searchHits = nil; report = nil
+                    stopRefinement(); searchHits = nil; report = nil
                     do {
                         searchHits = try LocalWorkspaceSearch.search(query: query, mode: searchMode, store: store)
                         searchStatus = "Lokale Suche abgeschlossen."
@@ -47,7 +53,7 @@ public struct LocalWorkspaceView: View {
                     }
                 }
                 Button("Lokalen Belegauszug erstellen") {
-                    searchHits = nil; report = nil
+                    stopRefinement(); searchHits = nil; report = nil
                     do {
                         report = try LocalWorkspaceSearch.report(query: query, mode: searchMode, store: store)
                         searchStatus = "Belegauszug lokal erstellt; nichts gespeichert."
@@ -67,8 +73,29 @@ public struct LocalWorkspaceView: View {
                     }
                     .disabled(report.includedLines == 0)
                     .accessibilityIdentifier("igentic-workspace-report-draft")
+                    #if canImport(Vision) && canImport(FoundationModels)
+                    TextField("Frage an die gefundenen Quellen", text: $focus)
+                        .accessibilityIdentifier("igentic-workspace-agent-focus")
+                    Button("Lokale KI: relevante Quellzeilen auswählen") { startRefinement(report) }
+                        .accessibilityIdentifier("igentic-workspace-agent-start")
+                        .disabled(job != nil || scenePhase != .active || report.includedLines == 0
+                                  || !AgentLoopDocumentWorkflow.allowedFocus(focus))
+                    if job != nil {
+                        ProgressView("Lokale Auswahl läuft")
+                        Button("Auswahl abbrechen") { stopRefinement() }
+                    }
+                    if let refinementStatus { Text(refinementStatus).font(.footnote) }
+                    if let refined {
+                        Text(refined.text).textSelection(.enabled)
+                            .accessibilityIdentifier("igentic-workspace-agent-result")
+                        Button("KI-Auswahl in Notiz-Editor übernehmen (Entwurf ersetzen)") {
+                            preview = nil; name = "quellenauswahl"; draft = refined.text
+                            feedback = "Auswahl als Entwurf übernommen. Prüfe Quellen und Inhalt vor dem Speichern."
+                        }
+                    }
+                    #endif
                 }
-                Text("Nur bereits gespeicherte iGentic-Notizen. Im Wortmodus müssen alle Suchwörter in derselben Notiz vorkommen; die Treffer werden nach Anzahl passender Zeilen sortiert. Die normale Suche zeigt nur Dateinamen und Zeilenzahl. Der ausdrücklich gestartete Belegauszug zeigt bis zu acht vollständige passende Zeilen (je höchstens 512 Bytes) mit Quellenangabe in Namens- und Zeilenreihenfolge. Keine KI, keine Cloud, kein automatisches Indexieren.")
+                Text("Nur bereits gespeicherte iGentic-Notizen. Im Wortmodus müssen alle Suchwörter in derselben Notiz vorkommen; die Treffer werden nach Anzahl passender Zeilen sortiert. Die normale Suche zeigt nur Dateinamen und Zeilenzahl. Der ausdrücklich gestartete Belegauszug zeigt bis zu acht vollständige passende Zeilen (je höchstens 512 Bytes) mit Quellenangabe in Namens- und Zeilenreihenfolge. Die optionale KI-Auswahl verarbeitet nur diese Treffer lokal mit Apple Foundation Models. Keine Cloud, kein automatisches Indexieren.")
                     .font(.footnote)
             }
             Section("Eigene Notiz") {
@@ -109,7 +136,7 @@ public struct LocalWorkspaceView: View {
                         do {
                             try store.apply(preview, confirmedByOwner: true)
                             feedback = "Nach ausdrücklichem Tippen lokal gespeichert."
-                            searchHits = nil; searchStatus = nil; report = nil
+                            stopRefinement(); searchHits = nil; searchStatus = nil; report = nil
                         } catch {
                             feedback = "Nicht gespeichert: \(error.localizedDescription)"
                         }
@@ -124,10 +151,34 @@ public struct LocalWorkspaceView: View {
             }
         }
         .navigationTitle("Lokaler Arbeitsbereich")
-        .onChange(of: searchMode) { _, _ in searchHits = nil; searchStatus = nil; report = nil }
-        .onChange(of: query) { _, _ in searchHits = nil; searchStatus = nil; report = nil }
+        .onChange(of: searchMode) { _, _ in stopRefinement(); searchHits = nil; searchStatus = nil; report = nil }
+        .onChange(of: query) { _, _ in stopRefinement(); searchHits = nil; searchStatus = nil; report = nil }
+        .onChange(of: focus) { _, _ in stopRefinement() }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { stopRefinement(); report = nil; searchHits = nil; searchStatus = nil } }
+        .onDisappear { stopRefinement() }
         .onChange(of: name) { _, _ in preview = nil }
         .onChange(of: draft) { _, _ in preview = nil }
     }
+
+    private func stopRefinement() {
+        generation = UUID(); job?.cancel(); refined = nil; refinementStatus = nil
+    }
+
+    #if canImport(Vision) && canImport(FoundationModels)
+    private func startRefinement(_ report: LocalWorkspaceSearch.Report) {
+        guard job == nil, scenePhase == .active else { return }
+        let token = UUID(), question = focus
+        generation = token; refined = nil; refinementStatus = nil
+        job = Task { @MainActor in
+            defer { job = nil }
+            let result = await LocalWorkspaceAgent.refineOnDevice(report: report, focus: question)
+            guard !Task.isCancelled, generation == token, scenePhase == .active else { return }
+            refined = result.report
+            refinementStatus = result.outcome == .completed
+                ? "Lokale KI-Auswahl abgeschlossen. Bitte fachlich prüfen."
+                : "Keine bestätigte KI-Auswahl (\(result.outcome.rawValue)). Belegauszug bleibt verfügbar."
+        }
+    }
+    #endif
 }
 #endif

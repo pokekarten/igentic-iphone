@@ -10,9 +10,17 @@ enum LocalWorkspaceSearch {
         let matchingLines: Int
     }
 
+    struct SourceLine: Equatable, Sendable {
+        let name: String
+        let number: Int
+        let text: String
+        var citedText: String { "[\(name):\(number)] \(text)" }
+    }
+
     struct Report: Equatable, Sendable {
         let text: String
-        let includedLines: Int
+        let sources: [SourceLine]
+        var includedLines: Int { sources.count }
         let matchingLines: Int
     }
 
@@ -43,15 +51,15 @@ enum LocalWorkspaceSearch {
 
     static func report(query: String, mode: Mode = .literal, list: () throws -> [String],
                        read: (String) throws -> String?) throws -> Report {
-        var excerpts: [String] = []
+        var excerpts: [SourceLine] = []
         let hits = try scan(query: query, mode: mode, list: list, read: read) { name, number, line in
             guard excerpts.count < maximumReportLines, line.utf8.count <= maximumReportLineBytes else { return }
-            excerpts.append("[\(name):\(number)] \(line)")
+            excerpts.append(.init(name: name, number: number, text: line))
         }
         let matched = hits.reduce(0) { $0 + $1.matchingLines }
         let header = "Lokaler Belegauszug (Momentaufnahme, keine KI-Zusammenfassung)\nSuchtext: \(query.trimmingCharacters(in: .whitespacesAndNewlines)) (\(mode == .literal ? "Phrase" : "alle Wörter"))\nTreffer: \(hits.count) Notizen, \(matched) passende Zeilen; \(excerpts.count) enthalten.\nAusgelassen (Zeilen-/Größenlimit): \(matched - excerpts.count).\n"
-        return .init(text: header + excerpts.joined(separator: "\n"),
-                     includedLines: excerpts.count, matchingLines: matched)
+        return .init(text: header + excerpts.map(\.citedText).joined(separator: "\n"),
+                     sources: excerpts, matchingLines: matched)
     }
 
     private static func scan(query: String, mode: Mode, list: () throws -> [String],
