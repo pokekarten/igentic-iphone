@@ -71,6 +71,50 @@ class AgentCLIDeliverySmoke(unittest.TestCase):
         self.assertEqual(next_result.returncode, 0)
         self.assertIn('[a:2] Raum Zeder', next_result.stdout)
 
+    def test_read_tools_and_status_detect_delivery_failure(self):
+        snapshot = self.invoke('report', self.workspace, 'literal', 'Budget')
+        self.assertEqual(snapshot.returncode, 0)
+        report = self.workspace / 'bericht.txt'
+        saved = ('Lokaler Arbeitsbericht (Quellen-Momentaufnahmen, keine KI-Zusammenfassung)\n\n'
+                 'Suchauftrag 1\n' + snapshot.stdout.rstrip('\n')).encode('utf-8')
+        report.write_bytes(saved)
+        try:
+            for args in (('note-excerpt', self.workspace, 'a'),
+                         ('verify-report', self.workspace, 'bericht'),
+                         ('status', self.state), ('--help',)):
+                with self.subTest(command=args[0]):
+                    result = self.invoke(*args, fail_delivery=True)
+                    self.assertEqual(result.returncode, 5)
+                    self.assertIn('delivery failed', result.stderr)
+                    self.assertNotIn('Budget 42', result.stderr)
+                    self.assertEqual(self.invoke(*args).returncode, 0)
+            self.assertEqual(report.read_bytes(), saved)
+        finally:
+            report.unlink()
+
+    def test_queue_metadata_delivery_failure_preserves_actual_state(self):
+        added = self.invoke('queue-add', self.state, fail_delivery=True)
+        self.assertEqual(added.returncode, 5)
+        self.assertIn('delivery failed', added.stderr)
+        jobs = self.jobs()
+        self.assertEqual([job['status'] for job in jobs], ['pending'])
+        job_id = jobs[0]['id']
+        uuid.UUID(job_id)
+        listed = self.invoke('queue-list', self.state, fail_delivery=True)
+        self.assertEqual(listed.returncode, 5)
+        self.assertEqual(self.jobs(), jobs)
+        self.assertIn(job_id, self.invoke('queue-list', self.state).stdout)
+        cancelled = self.invoke('queue-cancel', self.state, job_id, fail_delivery=True)
+        self.assertEqual(cancelled.returncode, 5)
+        self.assertIn('delivery failed', cancelled.stderr)
+        after = self.jobs()
+        self.assertEqual([(job['id'], job['status']) for job in after], [(job_id, 'cancelled')])
+        self.assertEqual(self.invoke('queue-cancel', self.state, job_id).returncode, 4)
+        self.assertEqual(self.jobs(), after)
+        pruned = self.invoke('queue-prune', self.state, fail_delivery=True)
+        self.assertEqual(pruned.returncode, 5)
+        self.assertEqual(self.jobs(), [])
+
     def test_batch_delivery_failure_stops_before_second_job(self):
         payload = json.dumps([{'mode': 'literal', 'query': 'Budget'}, {'mode': 'literal', 'query': 'Raum'}])
         result = self.invoke('queue-submit', self.state, self.workspace, data=payload, fail_delivery=True)
