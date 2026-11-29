@@ -11,6 +11,7 @@ struct LocalMixedReadPlanView: View {
     @State private var plan: LocalMixedReadPlan.Plan?
     @State private var reports: [String] = []
     @State private var adaptive = false
+    @State private var useHistory = false
     @State private var receipt: LocalMixedReadPlan.Receipt?
     @State private var history: [LocalMixedReadPlan.Receipt] = []
     @State private var historyStatus = ""
@@ -26,6 +27,12 @@ struct LocalMixedReadPlanView: View {
                 TextField("Ziel", text: $goal)
                 TextField("Suchtext (optional)", text: $query)
                 TextField("Notizname (optional)", text: $note)
+                if !query.isEmpty && !note.isEmpty {
+                    Toggle("Verlauf für diesen KI-Plan nutzen", isOn: $useHistory)
+                        .accessibilityIdentifier("igentic-mixed-history-context")
+                        .disabled(job != nil || scenePhase != .active)
+                    Text("Nur zusammengefasste Werkzeugzahlen, keine Auftrags-IDs, Zeiten oder Inhalte. Kein Nachweis der Zielerfüllung.").font(.footnote)
+                }
                 Button(query.isEmpty || note.isEmpty ? "Lokalen Plan erstellen" : "Werkzeuge lokal auswählen") { prepare() }
                     .accessibilityIdentifier("igentic-mixed-plan-prepare")
                     .disabled(job != nil || scenePhase != .active || goal.isEmpty || (query.isEmpty && note.isEmpty))
@@ -81,11 +88,12 @@ struct LocalMixedReadPlanView: View {
             Button("Abbrechen", role: .cancel) { }
         }
         .navigationTitle("Lokale Werkzeugplanung")
+        .onChange(of: useHistory) { _, _ in invalidate() }
         .onChange(of: goal) { _, _ in invalidate() }
         .onChange(of: query) { _, _ in invalidate() }
         .onChange(of: note) { _, _ in invalidate() }
-        .onChange(of: scenePhase) { _, phase in if phase != .active { invalidate() } }
-        .onDisappear { invalidate() }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { useHistory = false; invalidate() } }
+        .onDisappear { useHistory = false; invalidate() }
     }
 
     private func operationLabel(_ operation: LocalMixedReadPlan.Operation) -> String {
@@ -113,7 +121,7 @@ struct LocalMixedReadPlanView: View {
         guard job == nil, scenePhase == .active else { return }
         do {
             try LocalMixedTaskHistory().clear(confirmedByOwner: true)
-            history = []; receipt = nil; historyStatus = "Gespeicherter Verlauf geleert."
+            invalidate(); historyStatus = "Gespeicherter Verlauf geleert."
         } catch { historyStatus = "Verlauf nicht geleert." }
     }
 
@@ -125,17 +133,17 @@ struct LocalMixedReadPlanView: View {
 
     private func prepare() {
         guard job == nil, scenePhase == .active else { return }
-        let token = UUID(), objective = goal, phrase = query, name = note
+        let token = UUID(), objective = goal, phrase = query, name = note, includeHistory = useHistory
         generation = token; plan = nil; reports = []; receipt = nil; status = phrase.isEmpty || name.isEmpty ? "Direkter lokaler Plan ohne KI-Modell." : "Lokale KI-Werkzeugplanung läuft."
         job = Task { @MainActor in
             defer { job = nil }
             do {
-                let proposed = try await LocalMixedReadPlan.prepareOnDevice(goal: objective, query: phrase, note: name)
+                let proposed = try await LocalMixedReadPlan.prepareOnDevice(goal: objective, query: phrase, note: name, useHistory: includeHistory)
                 guard !Task.isCancelled, generation == token, scenePhase == .active else { return }
                 plan = proposed; status = phrase.isEmpty || name.isEmpty ? "Plan ohne KI-Modell bereit. Bitte prüfen." : "KI-Plan bereit. Bitte prüfen."
             } catch {
                 guard !Task.isCancelled, generation == token, scenePhase == .active else { return }
-                status = "Kein gültiger Plan. Prüfe Eingabe und Modellverfügbarkeit."
+                status = "Kein gültiger Plan. Prüfe Eingabe, Modellverfügbarkeit und ggf. gespeicherten Verlauf."
             }
         }
     }
