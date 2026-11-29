@@ -51,7 +51,8 @@ struct iGenticDiagnosticsApp: App {
                 }
             )
             #if IGENTIC_LOCAL_MLX_PREVIEW
-            .localQwenDiagnosticRunner(.init(run: { try await MLXProbe.runInstalledQwenDiagnostic() }))
+            .localQwenDiagnosticRunner(.init(run: { try await MLXProbe.runInstalledQwenDiagnostic() },
+                decisionProbe: { try await MLXProbe.runInstalledQwenDecisionProbe() }))
             #endif
             .overlay(alignment: .top) {
                 if !physicalProbeStatus.isEmpty {

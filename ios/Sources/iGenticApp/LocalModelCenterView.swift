@@ -7,8 +7,10 @@ import UniformTypeIdentifiers
 /// The base app supplies nil and has no MLX package dependency.
 public struct LocalQwenDiagnosticRunner: Sendable {
     public let run: @MainActor @Sendable () async throws -> AgentLoopDiagnosticReport
-    public init(run: @escaping @MainActor @Sendable () async throws -> AgentLoopDiagnosticReport) {
-        self.run = run
+    public let decisionProbe: (@MainActor @Sendable () async throws -> String)?
+    public init(run: @escaping @MainActor @Sendable () async throws -> AgentLoopDiagnosticReport,
+                decisionProbe: (@MainActor @Sendable () async throws -> String)? = nil) {
+        self.run = run; self.decisionProbe = decisionProbe
     }
 }
 
@@ -89,6 +91,11 @@ struct LocalModelCenterView: View {
                     Button("Qwen-Diagnose lokal starten") { startDiagnostic(label: "Qwen", runner: diagnosticRunner) }
                         .accessibilityIdentifier("igentic-model-center-diagnose")
                         .disabled(job != nil || scenePhase != .active)
+                    if let probe = diagnosticRunner.decisionProbe {
+                        Button("Qwen-Werkzeugentscheidungen testen (synthetisch)") { startDecisionProbe(probe) }
+                            .accessibilityIdentifier("igentic-model-center-decision-probe")
+                            .disabled(job != nil || scenePhase != .active)
+                    }
                 } else {
                     Text("Diese Grundversion enthält keinen MLX-Laufzeitadapter.").font(.caption)
                 }
@@ -186,6 +193,24 @@ struct LocalModelCenterView: View {
             } catch {
                 guard !Task.isCancelled, generation == token, scenePhase == .active else { return }
                 message = "Lokale Diagnose nicht bestätigt. Prüfe Modell, Ressourcen und Auftragsstatus."
+            }
+        }
+    }
+
+    private func startDecisionProbe(_ probe: @escaping @MainActor @Sendable () async throws -> String) {
+        guard job == nil, scenePhase == .active else { return }
+        let token = UUID()
+        generation = token; diagnosticActive = true; diagnosticReport = nil
+        message = "Synthetische Werkzeugentscheidungen werden lokal getestet."
+        job = Task { @MainActor in
+            defer { job = nil; diagnosticActive = false }
+            do {
+                let result = try await probe()
+                guard !Task.isCancelled, generation == token, scenePhase == .active else { return }
+                message = result
+            } catch {
+                guard !Task.isCancelled, generation == token, scenePhase == .active else { return }
+                message = "Kein abgeschlossener Entscheidungstest. Prüfe Modell und Ressourcen."
             }
         }
     }
