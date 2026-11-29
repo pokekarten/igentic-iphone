@@ -109,6 +109,11 @@ jobs:
         working-directory: ios
         run: swift test
 
+      - name: Exercise portable agent CLI end to end
+        run: |
+          set -euo pipefail
+          python3 scripts/smoke_agent_cli.py "$(swift build --package-path ios --show-bin-path)/iGenticAgentCLI"
+
       - name: Test native relay and MCP roundtrip on macOS
         if: ${{ hashFiles('plugins/iphone-connect/test/owner-device-relay-https.test.mjs') != '' }}
         working-directory: plugins/iphone-connect
