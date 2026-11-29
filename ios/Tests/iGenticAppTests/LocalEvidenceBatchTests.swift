@@ -116,4 +116,24 @@ final class LocalEvidenceBatchTests: XCTestCase {
             XCTAssertEqual(try queue.snapshot().map(\.status), [.stopped, .completed])
         }
     }
+    func testAdaptiveBatchValidationMatchesSubmissionBeforeAnyWork() throws {
+        for invalid in ["!!!", "a b c d e f g h i"] {
+            try fixture { _, workspace, queue in
+                let a = try queue.enqueue(), b = try queue.enqueue()
+                let manifest = try JSONSerialization.data(withJSONObject: [
+                    ["id": a.id.uuidString, "mode": "literal", "query": "Budget"],
+                    ["id": b.id.uuidString, "mode": "adaptive", "query": invalid]
+                ])
+                XCTAssertThrowsError(try LocalEvidenceBatch.run(LocalEvidenceBatch.decode(manifest),
+                    queue: queue, workspace: workspace) { _, _ in XCTFail("invalid manifest must not execute") })
+                XCTAssertEqual(try queue.snapshot(), [a, b])
+                XCTAssertThrowsError(try LocalEvidenceBatch.decode(manifest))
+            }
+        }
+        let literal = try JSONSerialization.data(withJSONObject: [
+            ["id": UUID().uuidString, "mode": "literal", "query": "!!!"]
+        ])
+        XCTAssertEqual(try LocalEvidenceBatch.decode(literal).count, 1)
+    }
+
 }

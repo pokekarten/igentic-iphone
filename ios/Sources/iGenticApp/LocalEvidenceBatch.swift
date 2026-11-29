@@ -24,7 +24,7 @@ public enum LocalEvidenceBatch {
                   let rawMode = row["mode"] as? String, let mode = LocalEvidenceTask.Mode(rawValue: rawMode),
                   let query = row["query"] as? String else { throw Failure.invalidInput }
             // Reuse the production query parser without reading any workspace.
-            _ = try LocalWorkspaceSearch.validateQuery(query, mode: mode == .allTerms ? .allTerms : .literal)
+            try validate(query: query, mode: mode)
             return .init(id: id, mode: mode, query: query)
         }
     }
@@ -41,13 +41,18 @@ public enum LocalEvidenceBatch {
             guard Set(row.keys) == ["mode", "query"],
                   let rawMode = row["mode"] as? String, let mode = LocalEvidenceTask.Mode(rawValue: rawMode),
                   let query = row["query"] as? String else { throw Failure.invalidInput }
-            _ = try LocalWorkspaceSearch.validateQuery(query, mode: mode == .literal ? .literal : .allTerms)
+            try validate(query: query, mode: mode)
             return (mode, query)
         }
         let jobs = try queue.reserveBatch(count: inputs.count)
         try reserved(jobs.map(\.id))
         let requests = zip(jobs, inputs).map { Request(id: $0.0.id, mode: $0.1.0, query: $0.1.1) }
         try run(requests, queue: queue, workspace: workspace, deliver: deliver)
+    }
+
+    // Adaptive searches must be valid for their all-terms fallback before any work.
+    private static func validate(query: String, mode: LocalEvidenceTask.Mode) throws {
+        _ = try LocalWorkspaceSearch.validateQuery(query, mode: mode == .literal ? .literal : .allTerms)
     }
 
     /// Each runNext rechecks the ID and policy under the existing lock. Stop
