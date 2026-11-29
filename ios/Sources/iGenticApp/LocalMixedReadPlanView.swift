@@ -18,12 +18,12 @@ struct LocalMixedReadPlanView: View {
         Form {
             Section("Auftrag und Suchbereich") {
                 TextField("Ziel", text: $goal)
-                TextField("Suchtext", text: $query)
-                TextField("Notizname", text: $note)
+                TextField("Suchtext (optional)", text: $query)
+                TextField("Notizname (optional)", text: $note)
                 Button("Werkzeuge lokal auswählen") { prepare() }
                     .accessibilityIdentifier("igentic-mixed-plan-prepare")
-                    .disabled(job != nil || scenePhase != .active || goal.isEmpty || query.isEmpty || note.isEmpty)
-                Text("Die lokale KI wählt Wissenssuche, Notizübersicht oder beide. Sie kann weder Suchtext noch Notizname ändern.")
+                    .disabled(job != nil || scenePhase != .active || goal.isEmpty || (query.isEmpty && note.isEmpty))
+                Text("Mindestens Suchtext oder Notizname angeben. Die lokale KI wählt nur aus den bereitgestellten Werkzeugen und kann deren Eingaben nicht ändern.")
                     .font(.footnote)
             }
             if let plan {

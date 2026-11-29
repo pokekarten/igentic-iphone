@@ -56,4 +56,30 @@ final class LocalMixedReadPlanTests: XCTestCase {
         }
         XCTAssertEqual(try store.read(name: "a"), "Budget 42")
     }
+    @MainActor
+    func testSingleCandidateNeedsNoUnusedInput() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LocalWorkspaceStore(directory: root)
+        try store.apply(store.preview(name: "a", text: "Budget 42"), confirmedByOwner: true)
+        let search = try await Planner.prepare(goal: "Budget", query: "Budget", note: "", available: { true }, propose: { _, _, _ in [.search] }, elapsed: { 0 })
+        XCTAssertEqual(try Planner.execute(search, workspace: root, confirmedByOwner: true, elapsed: { 0 }).count, 1)
+        let note = try await Planner.prepare(goal: "Notiz lesen", query: "", note: "a", available: { true }, propose: { _, _, _ in [.note] }, elapsed: { 0 })
+        XCTAssertEqual(try Planner.execute(note, workspace: root, confirmedByOwner: true, elapsed: { 0 }).count, 1)
+    }
+
+    @MainActor
+    func testAbsentCandidatesNeverBecomeModelAuthority() async throws {
+        let cases: [(String, String, [Planner.Operation])] = [("Budget", "", [.note]), ("", "a", [.search]), ("Budget", "", [.search, .note])]
+        for (query, note, ops) in cases {
+            do {
+                _ = try await Planner.prepare(goal: "Budget", query: query, note: note, available: { true }, propose: { _, _, _ in ops }, elapsed: { 0 })
+                XCTFail("absent candidate accepted")
+            } catch { XCTAssertEqual(error as? Planner.Failure, .invalidProposal) }
+        }
+        do {
+            _ = try await Planner.prepare(goal: "Budget", query: "", note: "", available: { XCTFail("no candidates"); return true }, propose: { _, _, _ in XCTFail("no candidates"); return [.search] }, elapsed: { 0 })
+            XCTFail("empty plan accepted")
+        } catch { XCTAssertEqual(error as? Planner.Failure, .invalidInput) }
+    }
 }
