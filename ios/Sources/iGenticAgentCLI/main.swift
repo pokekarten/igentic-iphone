@@ -10,7 +10,7 @@ import Glibc
 // Output contains selected local evidence; use only in a private terminal.
 let args = Array(CommandLine.arguments.dropFirst())
 if args == ["--help"] {
-    print("Usage: iGenticAgentCLI report WORKSPACE literal|allTerms QUERY\nCheckpoint: iGenticAgentCLI checkpoint STATE WORKSPACE literal|allTerms QUERY\nStatus: iGenticAgentCLI status STATE\nRestart interrupted read with fresh input: iGenticAgentCLI restart STATE ID WORKSPACE literal|allTerms QUERY\nSTATE must be an existing owner-private directory. Local read-only evidence task. Use synthetic queries; command arguments and output may be visible to local processes or logs.")
+    print("Usage: iGenticAgentCLI report WORKSPACE literal|allTerms QUERY\nCheckpoint: iGenticAgentCLI checkpoint STATE WORKSPACE literal|allTerms QUERY\nStatus: iGenticAgentCLI status STATE\nRestart interrupted read with fresh input: iGenticAgentCLI restart STATE ID WORKSPACE literal|allTerms QUERY\nQueue: iGenticAgentCLI queue-add|queue-list|queue-prune STATE\nRun first slot: iGenticAgentCLI queue-run STATE ID WORKSPACE literal|allTerms QUERY\nRestart first slot: iGenticAgentCLI queue-restart STATE ID ATTEMPT WORKSPACE literal|allTerms QUERY\nSTATE must be an existing owner-private directory. Local read-only evidence task. Use synthetic queries; command arguments and output may be visible to local processes or logs.")
     exit(0)
 }
 func fail(_ message: String, code: Int32) -> Never {
@@ -25,9 +25,25 @@ if args.count == 2, args[0] == "status", !args[1].isEmpty {
         exit(0)
     } catch { fail("Checkpoint unavailable.", code: 4) }
 }
+if args.count == 2, ["queue-add", "queue-list", "queue-prune"].contains(args[0]), !args[1].isEmpty {
+    do {
+        let queue = LocalEvidenceQueue(directory: URL(fileURLWithPath: args[1], isDirectory: true))
+        switch args[0] {
+        case "queue-add": print("id=\(try queue.enqueue().id.uuidString) status=pending")
+        case "queue-prune": print("removed=\(try queue.pruneFinished())")
+        default:
+            for job in try queue.snapshot() {
+                print("id=\(job.id.uuidString) status=\(job.status.rawValue) attempt=\(job.attempt?.uuidString ?? "none") stages=\(job.stages.map(\.rawValue).joined(separator: ","))")
+            }
+        }
+        exit(0)
+    } catch { fail("Queue unavailable.", code: 4) }
+}
 let taskArgs: [String]
 var checkpoint: LocalEvidenceCheckpoint?
 var restartID: UUID?
+var queue: LocalEvidenceQueue?
+var jobID: UUID?
 if args.count == 4, args[0] == "report" {
     taskArgs = Array(args.dropFirst())
 } else if args.count == 5, args[0] == "checkpoint", !args[1].isEmpty {
@@ -37,6 +53,14 @@ if args.count == 4, args[0] == "report" {
     checkpoint = .init(directory: URL(fileURLWithPath: args[1], isDirectory: true))
     restartID = id
     taskArgs = Array(args.dropFirst(3))
+} else if args.count == 6, args[0] == "queue-run", !args[1].isEmpty, let id = UUID(uuidString: args[2]) {
+    queue = .init(directory: URL(fileURLWithPath: args[1], isDirectory: true))
+    jobID = id
+    taskArgs = Array(args.dropFirst(3))
+} else if args.count == 7, args[0] == "queue-restart", !args[1].isEmpty, let id = UUID(uuidString: args[2]), let attempt = UUID(uuidString: args[3]) {
+    queue = .init(directory: URL(fileURLWithPath: args[1], isDirectory: true))
+    jobID = id; restartID = attempt
+    taskArgs = Array(args.dropFirst(4))
 } else { fail("Invalid arguments. See --help.", code: 2) }
 guard !taskArgs[0].isEmpty, let mode = LocalEvidenceTask.Mode(rawValue: taskArgs[1]) else {
     fail("Invalid arguments. See --help.", code: 2)
@@ -48,7 +72,9 @@ guard FileManager.default.fileExists(atPath: root.path, isDirectory: &directory)
 }
 do {
     let result: LocalEvidenceTask.Result
-    if let checkpoint {
+    if let queue, let jobID {
+        result = try queue.runNext(id: jobID, query: taskArgs[2], mode: mode, workspace: root, restartAttempt: restartID)
+    } else if let checkpoint {
         result = try checkpoint.run(query: taskArgs[2], mode: mode, workspace: root, restartID: restartID)
     } else {
         result = try LocalEvidenceTask.run(query: taskArgs[2], mode: mode, workspace: root)
