@@ -10,7 +10,7 @@ import Glibc
 // Output contains selected local evidence; use only in a private terminal.
 let args = Array(CommandLine.arguments.dropFirst())
 if args == ["--help"] {
-    print("Usage: iGenticAgentCLI report WORKSPACE literal|allTerms|adaptive QUERY\nCheckpoint: iGenticAgentCLI checkpoint STATE WORKSPACE literal|allTerms|adaptive QUERY\nStatus: iGenticAgentCLI status STATE\nRestart interrupted read with fresh input: iGenticAgentCLI restart STATE ID WORKSPACE literal|allTerms|adaptive QUERY\nQueue: iGenticAgentCLI queue-add|queue-list|queue-prune STATE\nRun first slot: iGenticAgentCLI queue-run STATE ID WORKSPACE literal|allTerms|adaptive QUERY\nRestart first slot: iGenticAgentCLI queue-restart STATE ID ATTEMPT WORKSPACE literal|allTerms|adaptive QUERY\nCancel abandoned checkpoint: iGenticAgentCLI cancel STATE ID\nCancel first queue slot: iGenticAgentCLI queue-cancel STATE ID [ATTEMPT]\nSTATE must be an existing owner-private directory. Local read-only evidence task. Use synthetic queries; command arguments and output may be visible to local processes or logs.")
+    print("Usage: iGenticAgentCLI report WORKSPACE literal|allTerms|adaptive QUERY\nCheckpoint: iGenticAgentCLI checkpoint STATE WORKSPACE literal|allTerms|adaptive QUERY\nStatus: iGenticAgentCLI status STATE\nRestart interrupted read with fresh input: iGenticAgentCLI restart STATE ID WORKSPACE literal|allTerms|adaptive QUERY\nQueue: iGenticAgentCLI queue-add|queue-list|queue-prune STATE\nRun first slot: iGenticAgentCLI queue-run STATE ID WORKSPACE literal|allTerms|adaptive QUERY\nRestart first slot: iGenticAgentCLI queue-restart STATE ID ATTEMPT WORKSPACE literal|allTerms|adaptive QUERY\nCancel abandoned checkpoint: iGenticAgentCLI cancel STATE ID\nCancel first queue slot: iGenticAgentCLI queue-cancel STATE ID [ATTEMPT]\nBatch: iGenticAgentCLI queue-batch STATE WORKSPACE (JSON array of id, mode, query on stdin; results as JSON lines)\nSTATE must be an existing owner-private directory. Local read-only evidence task. Use synthetic queries; command arguments and output may be visible to local processes or logs.")
     exit(0)
 }
 func fail(_ message: String, code: Int32) -> Never {
@@ -57,6 +57,36 @@ if args.first == "cancel" || args.first == "queue-cancel" {
         }
         exit(0)
     } catch { fail("Cancellation not completed.", code: 4) }
+}
+if args.first == "queue-batch" {
+    guard args.count == 3, !args[1].isEmpty, !args[2].isEmpty else {
+        fail("Invalid arguments. See --help.", code: 2)
+    }
+    let state = URL(fileURLWithPath: args[1], isDirectory: true)
+    let root = URL(fileURLWithPath: args[2], isDirectory: true)
+    var directory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: root.path, isDirectory: &directory), directory.boolValue else {
+        fail("Workspace unavailable.", code: 3)
+    }
+    do {
+        var data = Data()
+        let limit = LocalEvidenceBatch.maximumInputBytes
+        while data.count <= limit {
+            guard let chunk = try FileHandle.standardInput.read(upToCount: limit + 1 - data.count), !chunk.isEmpty else { break }
+            data.append(chunk)
+        }
+        let requests = try LocalEvidenceBatch.decode(data)
+        try LocalEvidenceBatch.run(requests, queue: .init(directory: state), workspace: root) { id, result in
+            var line = try JSONSerialization.data(withJSONObject: [
+                "id": id.uuidString, "report": result.report,
+                "modes": result.attemptedModes.map(\.rawValue), "included": result.includedLines,
+                "matched": result.matchingLines
+            ], options: [.sortedKeys])
+            line.append(10)
+            try FileHandle.standardOutput.write(contentsOf: line)
+        }
+        exit(0)
+    } catch { fail("Batch stopped. Earlier results may have been delivered; inspect queue status.", code: 4) }
 }
 let taskArgs: [String]
 var checkpoint: LocalEvidenceCheckpoint?

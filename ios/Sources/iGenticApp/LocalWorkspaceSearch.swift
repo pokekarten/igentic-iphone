@@ -65,16 +65,7 @@ enum LocalWorkspaceSearch {
     private static func scan(query: String, mode: Mode, list: () throws -> [String],
                              read: (String) throws -> String?,
                              collect: ((String, Int, String) -> Void)?) throws -> [Hit] {
-        guard query.utf8.count <= maximumQueryBytes,
-              query.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else {
-            throw Failure.invalidQuery
-        }
-        let phrase = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !phrase.isEmpty else { throw Failure.invalidQuery }
-        let terms = mode == .allTerms ? tokens(phrase) : []
-        if mode == .allTerms && (terms.isEmpty || terms.count > maximumTerms) {
-            throw Failure.invalidQuery
-        }
+        let (phrase, terms) = try validateQuery(query, mode: mode)
         let names = try list()
         guard names.count <= maximumNotes, Set(names).count == names.count,
               names.allSatisfy(validName) else { throw Failure.invalidScope }
@@ -107,6 +98,20 @@ enum LocalWorkspaceSearch {
         return mode == .literal ? hits : hits.sorted {
             $0.matchingLines == $1.matchingLines ? $0.name < $1.name : $0.matchingLines > $1.matchingLines
         }
+    }
+
+    static func validateQuery(_ query: String, mode: Mode) throws -> (String, Set<String>) {
+        guard query.utf8.count <= maximumQueryBytes,
+              query.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else {
+            throw Failure.invalidQuery
+        }
+        let phrase = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !phrase.isEmpty else { throw Failure.invalidQuery }
+        let terms = mode == .allTerms ? tokens(phrase) : []
+        if mode == .allTerms && (terms.isEmpty || terms.count > maximumTerms) {
+            throw Failure.invalidQuery
+        }
+        return (phrase, terms)
     }
 
     private static func tokens(_ text: String) -> Set<String> {
