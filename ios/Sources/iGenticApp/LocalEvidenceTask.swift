@@ -42,19 +42,27 @@ public enum LocalEvidenceTask {
         }
         try Task.checkCancellation()
         try progress(.authorize)
-        // Broaden only a genuine zero-match result with explicit opt-in.
-        var attemptedModes: [Mode] = [mode == .allTerms ? .allTerms : .literal]
-        var report = try LocalWorkspaceSearch.report(query: query,
-            mode: mode == .allTerms ? .allTerms : .literal, store: store)
-        if mode == .adaptive && report.matchingLines == 0 {
+        var history: [LocalEvidencePlanner.Observation] = []
+        var attemptedModes: [Mode] = []
+        var evidence: LocalWorkspaceSearch.Report?
+        // Every proposed action is bounded by the trusted planner. No model
+        // output or document contents can supply paths or arbitrary commands.
+        for _ in 0..<2 {
             try Task.checkCancellation()
-            attemptedModes.append(.allTerms)
-            report = try LocalWorkspaceSearch.report(query: query, mode: .allTerms, store: store)
+            let action = LocalEvidencePlanner.allowedNext(mode: mode, history: history)
+            guard action == .literal || action == .allTerms else { break }
+            let report = try LocalWorkspaceSearch.report(query: query,
+                mode: action == .literal ? .literal : .allTerms, store: store)
+            attemptedModes.append(action == .literal ? .literal : .allTerms)
+            history.append(.init(action: action, matched: report.matchingLines, included: report.includedLines))
+            evidence = report
         }
+        guard let report = evidence else { throw Failure.invalidResult }
         try Task.checkCancellation()
         try progress(.retrieve)
         guard report.includedLines > 0 else { throw Failure.noEvidence }
-        guard report.includedLines <= report.matchingLines,
+        guard LocalEvidencePlanner.allowedNext(mode: mode, history: history) == .finish,
+              report.includedLines <= report.matchingLines,
               report.text.utf8.count <= LocalWorkspaceStore.maximumTextBytes else { throw Failure.invalidResult }
         // The query alone does not determine the sensitivity of the result.
         // Reclassify actual output locally and stop if owner approval is needed.
