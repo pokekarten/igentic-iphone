@@ -398,4 +398,23 @@ final class AgentLoopShortcutExchangeTests: XCTestCase {
             }
         }
     }
+    func testMaximumReplyWithJSONEscapingRoundTrips() async throws {
+        try await MainActor.run {
+            let (store, path) = Self.makeStore()
+            defer { try? FileManager.default.removeItem(at: path.deletingLastPathComponent()) }
+            let task = String(repeating: "\"", count: 512)
+            _ = try store.begin(task: task)
+            let id = try store.pendingTaskID()
+            let answer = String(repeating: "\"\\/", count: 2730) + "ab"
+            XCTAssertEqual(answer.utf8.count, AgentLoopShortcutExchangeStore.maximumAnswerBytes)
+            XCTAssertThrowsError(try store.receive(answer: answer + "x", taskID: id)) {
+                XCTAssertEqual($0 as? AgentLoopExchangeError, .invalidAnswer)
+            }
+            XCTAssertNil(try store.snapshot()?.answer)
+            _ = try store.receive(answer: answer, taskID: id)
+            let reopened = AgentLoopShortcutExchangeStore(fileURL: path)
+            XCTAssertEqual(try reopened.snapshot()?.answer, answer)
+            XCTAssertEqual(try reopened.snapshot()?.task, task)
+        }
+    }
 }

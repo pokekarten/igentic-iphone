@@ -62,6 +62,9 @@ extension AgentLoopExchangeError: LocalizedError {
 public final class AgentLoopShortcutExchangeStore {
     public static let maximumTaskBytes = 2048
     public static let maximumAnswerBytes = 8192
+    // JSON escaping can expand valid UTF-8 input; bound the encoded journal
+    // separately (including metadata) without raising either text limit.
+    private static let maximumJournalBytes = 3 * (maximumTaskBytes + maximumAnswerBytes) + 1024
     public static let expiration: TimeInterval = 30 * 60
     private let fileURL: URL
     private let clock: () -> Date
@@ -295,7 +298,7 @@ public final class AgentLoopShortcutExchangeStore {
               metadata.st_uid == geteuid(),
               metadata.st_nlink == 1,
               metadata.st_size >= 0,
-              metadata.st_size <= 16_384 else {
+              metadata.st_size <= Self.maximumJournalBytes else {
             throw AgentLoopExchangeError.invalidStoredExchange
         }
         let bytes: Data
@@ -303,7 +306,7 @@ public final class AgentLoopShortcutExchangeStore {
             // Read at most one byte beyond the limit; an inode that grows
             // after fstat cannot trigger an unbounded allocation.
             let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
-            bytes = try handle.read(upToCount: 16_385) ?? Data()
+            bytes = try handle.read(upToCount: Self.maximumJournalBytes + 1) ?? Data()
         } catch {
             throw AgentLoopExchangeError.invalidStoredExchange
         }
@@ -311,7 +314,7 @@ public final class AgentLoopShortcutExchangeStore {
         guard fstat(fd, &after) == 0,
               after.st_nlink == 1, (after.st_mode & 0o077) == 0,
               after.st_uid == geteuid(), after.st_size == metadata.st_size,
-              bytes.count <= 16_384,
+              bytes.count <= Self.maximumJournalBytes,
               bytes.count == Int(metadata.st_size) else {
             throw AgentLoopExchangeError.invalidStoredExchange
         }
@@ -351,7 +354,7 @@ public final class AgentLoopShortcutExchangeStore {
             attributes: [.posixPermissions: 0o700]
         )
         let bytes = try JSONEncoder().encode(exchange)
-        guard bytes.count <= 16_384 else { throw AgentLoopExchangeError.invalidStoredExchange }
+        guard bytes.count <= Self.maximumJournalBytes else { throw AgentLoopExchangeError.invalidStoredExchange }
         // Stage privately on the same filesystem. Set permissions and iOS
         // protection before publication. A failed preparation must preserve
         // the prior pending task; no throwing operation follows publication.
