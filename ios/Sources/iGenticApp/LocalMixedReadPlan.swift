@@ -5,7 +5,7 @@ import AgentCore
 /// It never supplies a file name, search phrase or executable handler.
 enum LocalMixedReadPlan {
     enum Failure: Error, Equatable { case invalidInput, invalidProposal, unavailable, denied, expired }
-    enum Operation: String, Sendable { case search, note }
+    enum Operation: String, Codable, Sendable { case search, note }
     struct Plan: Equatable, Sendable {
         let operations: [Operation]
         let goal: String
@@ -49,15 +49,49 @@ enum LocalMixedReadPlan {
         return Plan(operations: operations, goal: goal, query: query, note: note)
     }
 
+    /// One explicitly supplied operation can be planned without model inference.
+    @MainActor
+    static func prepareWithLocalChoice(goal: String, query: String, note: String, available: () -> Bool,
+                                       propose: (String, String, String) async throws -> [Operation],
+                                       elapsed: () -> TimeInterval) async throws -> Plan {
+        if query.isEmpty != note.isEmpty {
+            let operation: Operation = query.isEmpty ? .note : .search
+            return try await prepare(goal: goal, query: query, note: note, available: { true },
+                                     propose: { _, _, _ in [operation] }, elapsed: elapsed)
+        }
+        return try await prepare(goal: goal, query: query, note: note, available: available,
+                                 propose: propose, elapsed: elapsed)
+    }
+
     enum Continuation: String, Sendable { case finish, proceed }
     struct Observation: Equatable, Sendable {
         let operation: Operation
         let included: Int
         let total: Int
     }
+    /// Metadata-only receipt of a successful run. No owner input or evidence.
+    /// A receipt is not evidence of semantic goal completion or authorization.
+    struct Receipt: Codable, Equatable, Sendable, Identifiable {
+        let id: UUID
+        let completedAt: Date
+        let completed: [Operation]
+        let skipped: Operation?
+
+        fileprivate init(completed: [Operation], skipped: Operation?) {
+            id = UUID(); completedAt = Date()
+            self.completed = completed; self.skipped = skipped
+        }
+
+        var valid: Bool {
+            (1...2).contains(completed.count) && Set(completed).count == completed.count &&
+            completedAt.timeIntervalSinceReferenceDate.isFinite &&
+            (skipped == nil || (completed.count == 1 && completed.first != skipped))
+        }
+    }
     struct Outcome: Sendable {
         let reports: [String]
-        let skipped: Operation?
+        let receipt: Receipt
+        var skipped: Operation? { receipt.skipped }
     }
     private struct ReadResult: Sendable {
         let report: String
@@ -105,14 +139,19 @@ enum LocalMixedReadPlan {
                 let next = plan.operations[index + 1]
                 let decision = try await decide(plan.goal, result.observation, next)
                 try check()
-                if decision == .finish { return .init(reports: reports, skipped: next) }
+                if decision == .finish { return .init(reports: reports, receipt: .init(completed: Array(plan.operations.prefix(index + 1)), skipped: next)) }
             }
         }
-        return .init(reports: reports, skipped: nil)
+        return .init(reports: reports, receipt: .init(completed: plan.operations, skipped: nil))
     }
 
     static func execute(_ plan: Plan, workspace: URL, confirmedByOwner: Bool,
                         elapsed: () -> TimeInterval) throws -> [String] {
+        try executeRecorded(plan, workspace: workspace, confirmedByOwner: confirmedByOwner, elapsed: elapsed).reports
+    }
+
+    static func executeRecorded(_ plan: Plan, workspace: URL, confirmedByOwner: Bool,
+                                elapsed: () -> TimeInterval) throws -> Outcome {
         guard confirmedByOwner else { throw Failure.denied }
         var previous: TimeInterval = 0
         func check() throws {
@@ -127,7 +166,7 @@ enum LocalMixedReadPlan {
             reports.append(try run(operation, plan: plan, workspace: workspace).report)
             try check()
         }
-        return reports
+        return .init(reports: reports, receipt: .init(completed: plan.operations, skipped: nil))
     }
 }
 
@@ -172,7 +211,7 @@ extension LocalMixedReadPlan {
     static func prepareOnDevice(goal: String, query: String, note: String) async throws -> Plan {
         let start = ContinuousClock.now
         let runtime = AppleFoundationModelsRuntime()
-        return try await prepare(goal: goal, query: query, note: note, available: {
+        return try await prepareWithLocalChoice(goal: goal, query: query, note: note, available: {
             runtime.assess(.init(capability: .structuredProposal, dataSensitivity: .contextualPrivateData,
                                  allowedExecutionKinds: [.system])).isAccepted
         }, propose: { goal, query, note in
