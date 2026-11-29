@@ -20,10 +20,10 @@ struct LocalMixedReadPlanView: View {
                 TextField("Ziel", text: $goal)
                 TextField("Suchtext (optional)", text: $query)
                 TextField("Notizname (optional)", text: $note)
-                Button("Werkzeuge lokal auswählen") { prepare() }
+                Button(query.isEmpty || note.isEmpty ? "Lokalen Plan erstellen" : "Werkzeuge lokal auswählen") { prepare() }
                     .accessibilityIdentifier("igentic-mixed-plan-prepare")
                     .disabled(job != nil || scenePhase != .active || goal.isEmpty || (query.isEmpty && note.isEmpty))
-                Text("Mindestens Suchtext oder Notizname angeben. Die lokale KI wählt nur aus den bereitgestellten Werkzeugen und kann deren Eingaben nicht ändern.")
+                Text("Ein Werkzeug benötigt kein KI-Modell. Bei zwei Werkzeugen wählt die lokale KI aus den bereitgestellten Eingaben; sie kann diese nicht ändern.")
                     .font(.footnote)
             }
             if let plan {
@@ -60,13 +60,13 @@ struct LocalMixedReadPlanView: View {
     private func prepare() {
         guard job == nil, scenePhase == .active else { return }
         let token = UUID(), objective = goal, phrase = query, name = note
-        generation = token; plan = nil; reports = []; status = "Lokale Werkzeugplanung läuft."
+        generation = token; plan = nil; reports = []; status = phrase.isEmpty || name.isEmpty ? "Direkter lokaler Plan ohne KI-Modell." : "Lokale KI-Werkzeugplanung läuft."
         job = Task { @MainActor in
             defer { job = nil }
             do {
                 let proposed = try await LocalMixedReadPlan.prepareOnDevice(goal: objective, query: phrase, note: name)
                 guard !Task.isCancelled, generation == token, scenePhase == .active else { return }
-                plan = proposed; status = "Plan bereit. Bitte prüfen."
+                plan = proposed; status = phrase.isEmpty || name.isEmpty ? "Plan ohne KI-Modell bereit. Bitte prüfen." : "KI-Plan bereit. Bitte prüfen."
             } catch {
                 guard !Task.isCancelled, generation == token, scenePhase == .active else { return }
                 status = "Kein gültiger Plan. Prüfe Eingabe und Modellverfügbarkeit."

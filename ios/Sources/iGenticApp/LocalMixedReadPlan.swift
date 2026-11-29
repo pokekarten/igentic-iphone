@@ -48,6 +48,21 @@ enum LocalMixedReadPlan {
         return Plan(operations: operations, query: query, note: note)
     }
 
+    /// A single owner-provided candidate needs no model decision. For multiple
+    /// candidates, use the admitted local model and validate its proposal.
+    @MainActor
+    static func prepareWithLocalChoice(goal: String, query: String, note: String, available: () -> Bool,
+                                       propose: (String, String, String) async throws -> [Operation],
+                                       elapsed: () -> TimeInterval) async throws -> Plan {
+        if query.isEmpty != note.isEmpty {
+            let operation: Operation = query.isEmpty ? .note : .search
+            return try await prepare(goal: goal, query: query, note: note, available: { true },
+                                     propose: { _, _, _ in [operation] }, elapsed: elapsed)
+        }
+        return try await prepare(goal: goal, query: query, note: note, available: available,
+                                 propose: propose, elapsed: elapsed)
+    }
+
     static func execute(_ plan: Plan, workspace: URL, confirmedByOwner: Bool,
                         elapsed: () -> TimeInterval) throws -> [String] {
         guard confirmedByOwner else { throw Failure.denied }
@@ -87,7 +102,7 @@ extension LocalMixedReadPlan {
     static func prepareOnDevice(goal: String, query: String, note: String) async throws -> Plan {
         let start = ContinuousClock.now
         let runtime = AppleFoundationModelsRuntime()
-        return try await prepare(goal: goal, query: query, note: note, available: {
+        return try await prepareWithLocalChoice(goal: goal, query: query, note: note, available: {
             runtime.assess(.init(capability: .structuredProposal, dataSensitivity: .contextualPrivateData,
                                  allowedExecutionKinds: [.system])).isAccepted
         }, propose: { goal, query, note in

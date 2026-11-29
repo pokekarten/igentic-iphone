@@ -82,4 +82,40 @@ final class LocalMixedReadPlanTests: XCTestCase {
             XCTFail("empty plan accepted")
         } catch { XCTAssertEqual(error as? Planner.Failure, .invalidInput) }
     }
+    @MainActor
+    func testSingleOwnerChoiceWorksWithoutModelAndStillNeedsReview() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LocalWorkspaceStore(directory: root)
+        try store.apply(store.preview(name: "a", text: "Budget 42"), confirmedByOwner: true)
+        for (query, note, operation) in [("Budget", "", Planner.Operation.search), ("", "a", .note)] {
+            let plan = try await Planner.prepareWithLocalChoice(goal: "Budget", query: query, note: note,
+                available: { XCTFail("model availability not needed"); return false },
+                propose: { _, _, _ in XCTFail("model must not run"); return [] }, elapsed: { 0 })
+            XCTAssertEqual(plan.operations, [operation])
+            XCTAssertThrowsError(try Planner.execute(plan, workspace: root, confirmedByOwner: false, elapsed: { 0 }))
+            XCTAssertEqual(try Planner.execute(plan, workspace: root, confirmedByOwner: true, elapsed: { 0 }).count, 1)
+        }
+        XCTAssertEqual(try store.read(name: "a"), "Budget 42")
+    }
+
+    @MainActor
+    func testMultipleCandidatesStillRequireModelAndSingleInputsStillValidated() async throws {
+        do {
+            _ = try await Planner.prepareWithLocalChoice(goal: "Budget", query: "Budget", note: "a",
+                available: { false }, propose: { _, _, _ in XCTFail("unavailable model"); return [.search] }, elapsed: { 0 })
+            XCTFail("model availability bypassed")
+        } catch { XCTAssertEqual(error as? Planner.Failure, .unavailable) }
+        let plan = try await Planner.prepareWithLocalChoice(goal: "Budget", query: "Budget", note: "a",
+            available: { true }, propose: { _, _, _ in [.note, .search] }, elapsed: { 0 })
+        XCTAssertEqual(plan.operations, [.note, .search])
+        for (query, note) in [("", "../a"), ("", "")] {
+            do {
+                _ = try await Planner.prepareWithLocalChoice(goal: "Budget", query: query, note: note,
+                    available: { XCTFail("invalid scope"); return true },
+                    propose: { _, _, _ in XCTFail("invalid scope"); return [.note] }, elapsed: { 0 })
+                XCTFail("invalid plan accepted")
+            } catch { XCTAssertEqual(error as? Planner.Failure, .invalidInput) }
+        }
+    }
 }
