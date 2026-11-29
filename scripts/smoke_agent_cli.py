@@ -103,6 +103,27 @@ class AgentCLISmoke(unittest.TestCase):
                 self.assertNotIn("reserved=", result.stderr)
                 self.assertFalse((self.state / "evidence-queue.json").exists())
 
+    def test_note_excerpt_and_refusals(self):
+        result = self.invoke("note-excerpt", self.workspace, "a")
+        self.assertIn("[a:1] Budget 42\n[a:2] Raum Zeder", result.stdout)
+        self.assertIn("ausgelassen: 0", result.stdout)
+        for name in ("absent", "../a"):
+            self.assertEqual(self.invoke("note-excerpt", self.workspace, name, code=4).stdout, "")
+        missing = self.root / "missing"
+        self.assertEqual(self.invoke("note-excerpt", missing, "a", code=4).stdout, "")
+        self.assertFalse(missing.exists())
+        restricted_workspace = self.root / "restricted"
+        restricted_workspace.mkdir(mode=0o700)
+        restricted = "".join(("DE", "89", "3704", "0044", "0532", "0130", "00"))
+        source = ("Budget 42\n" * 8 + "Konto " + restricted).encode("utf-8")
+        note = restricted_workspace / "b.txt"
+        note.write_bytes(source)
+        blocked = self.invoke("note-excerpt", restricted_workspace, "b", code=4)
+        self.assertEqual(blocked.stdout, "")
+        self.assertNotIn(restricted, blocked.stderr)
+        self.assertEqual(note.read_bytes(), source)
+        self.assertEqual(list(restricted_workspace.iterdir()), [note])
+
     def test_owner_private_state_required(self):
         self.state.chmod(0o755)
         result = self.submit([{"mode": "literal", "query": "Budget"}], code=4)
