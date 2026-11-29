@@ -67,6 +67,26 @@ public enum OfflineModelRouter {
             }
         }
 
+        /// Expected manifest metadata, not proof of verification. Actual
+        /// bytes must still be reverified under the runtime's load lease.
+        var artifactMetadata: (fileCount: Int, totalBytes: Int64)? {
+            let entries: [PinnedMLXSnapshot.Entry]
+            switch self {
+            case .apple: return nil
+            case .falcon90: entries = PinnedMLXSnapshot.falcon90ResearchFiles
+            case .smol135: entries = PinnedMLXSnapshot.smol135ResearchFiles
+            case .granite350: entries = PinnedMLXSnapshot.granite350ResearchFiles
+            case .lfm350: entries = PinnedMLXSnapshot.lfmResearchFiles
+            case .qwen3: entries = PinnedMLXSnapshot.qwenFiles
+            case .qwen35: entries = PinnedMLXSnapshot.qwen35ResearchFiles
+            case .miniCPM5: entries = PinnedMLXSnapshot.miniCPM5ResearchFiles
+            case .lfm12: entries = PinnedMLXSnapshot.lfm12ResearchFiles
+            case .qwen2b: entries = PinnedMLXSnapshot.qwen2bResearchFiles
+            case .qwen4b: entries = PinnedMLXSnapshot.qwen3text4bResearchFiles
+            }
+            return (entries.count, entries.reduce(Int64(0)) { $0 + $1.bytes })
+        }
+
         /// Provisional conservative classes, not guaranteed runtime budgets.
         public var memoryClass: RuntimeMemoryClass {
             switch self {
@@ -155,7 +175,8 @@ public enum OfflineModelRouter {
                 guard c.receipt == nil else { continue }
             } else {
                 guard let receipt = c.receipt, receipt.modelID == model.identifier,
-                      receipt.revision == model.revision, receipt.fileCount > 0, receipt.totalBytes > 0 else { continue }
+                      receipt.revision == model.revision, let expected = model.artifactMetadata,
+                      receipt.fileCount == expected.fileCount, receipt.totalBytes == expected.totalBytes else { continue }
             }
             return .model(model)
         }

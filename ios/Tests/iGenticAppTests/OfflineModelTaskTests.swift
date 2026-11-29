@@ -12,13 +12,15 @@ final class OfflineModelTaskTests: XCTestCase {
     }
     @MainActor
     private func provider(_ model: Router.Model, qualified: Bool = true,
+                          receiptBytes: Int64? = nil,
                           select: @escaping @MainActor (String, [String]) async throws -> [Int]) -> Controller.DocumentProvider {
         let descriptor = LocalModelRuntimeDescriptor(identifier: model.identifier, modelFamily: "fixture",
             executionKind: model == .apple ? .system : .local, supportedCapabilities: [.structuredProposal],
             maximumDataSensitivity: .contextualPrivateData, contextBudgetClass: .compact,
             memoryBudgetClass: model.memoryClass)
         let receipt = model.revision.map { PinnedMLXSnapshot.Receipt(modelID: model.identifier,
-            revision: $0, fileCount: 1, totalBytes: 123) }
+            revision: $0, fileCount: model.artifactMetadata!.fileCount,
+            totalBytes: receiptBytes ?? model.artifactMetadata!.totalBytes) }
         return .init(candidate: .init(model: model, runtime: Runtime(descriptor: descriptor), receipt: receipt,
             qualifiedRoles: qualified ? [.documentSelection] : [], ownerEnabled: true,
             licenseApproved: true, offlineVerified: true), select: select)
@@ -131,5 +133,24 @@ extension OfflineModelTaskTests {
         XCTAssertEqual(result.outcome, .completed)
         XCTAssertEqual(result.localExcerpts, ["Ort: Zeder"])
         XCTAssertEqual(result.attemptID, try journal.snapshot()?.id)
+    }
+}
+
+
+extension OfflineModelTaskTests {
+    @MainActor
+    func testIncompleteModelReceiptStopsBeforeReadingOrJournaling() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let journal = AgentLoopLocalTaskJournal(url: dir.appendingPathComponent("task.json"))
+        let qwen = provider(.qwen3, receiptBytes: 123) { _, _ in
+            XCTFail("Incomplete artifact must not reach inference"); return []
+        }
+        let result = try await run(journal, providers: [qwen], budget: { self.budget() }, recognize: {
+            XCTFail("Incomplete artifact must not trigger OCR"); return []
+        })
+        XCTAssertEqual(result.outcome, .modelUnavailable)
+        XCTAssertNil(result.attemptID)
+        XCTAssertNil(try journal.snapshot())
     }
 }

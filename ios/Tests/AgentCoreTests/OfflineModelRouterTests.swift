@@ -10,13 +10,14 @@ final class OfflineModelRouterTests: XCTestCase {
     private func candidate(_ model: Router.Model, roles: Set<Router.Role> = [.classification, .routing, .reasoning, .documentSelection],
                            ready: Bool = true, enabled: Bool = true, licensed: Bool = true, offline: Bool = true,
                            kind: LocalModelExecutionKind? = nil, revision: String? = nil,
-                           memory: RuntimeMemoryClass? = nil, capability: Set<LocalModelCapability> = [.classification, .structuredProposal, .textGeneration]) -> Router.Candidate {
+                           memory: RuntimeMemoryClass? = nil, fileCount: Int? = nil, totalBytes: Int64? = nil, capability: Set<LocalModelCapability> = [.classification, .structuredProposal, .textGeneration]) -> Router.Candidate {
         let descriptor = LocalModelRuntimeDescriptor(identifier: model.identifier, modelFamily: "fixture",
             executionKind: kind ?? (model == .apple ? .system : .local), supportedCapabilities: capability,
             maximumDataSensitivity: .contextualPrivateData, contextBudgetClass: .compact,
             memoryBudgetClass: memory ?? model.memoryClass)
         let receipt = model.revision.map { PinnedMLXSnapshot.Receipt(modelID: model.identifier,
-            revision: revision ?? $0, fileCount: 1, totalBytes: 123) }
+            revision: revision ?? $0, fileCount: fileCount ?? model.artifactMetadata!.fileCount,
+            totalBytes: totalBytes ?? model.artifactMetadata!.totalBytes) }
         return .init(model: model, runtime: Runtime(descriptor: descriptor,
             availability: ready ? .available : .unavailable(.modelNotReady)), receipt: receipt,
             qualifiedRoles: roles, ownerEnabled: enabled, licenseApproved: licensed, offlineVerified: offline)
@@ -102,5 +103,41 @@ extension OfflineModelRouterTests {
             candidates: models, budget: budget(), minimumContextBudgetClass: .standard), .unavailable)
         XCTAssertEqual(Router.select(role: .documentSelection, sensitivity: .publicData,
             candidates: models, budget: budget(), minimumContextBudgetClass: .compact), .model(.apple))
+    }
+}
+
+
+extension OfflineModelRouterTests {
+    func testAllCustomCatalogEntriesRequireExactManifestMetadata() {
+        XCTAssertNil(Router.Model.apple.artifactMetadata)
+        for model in Router.Model.allCases where model != .apple {
+            guard let metadata = model.artifactMetadata,
+                  let role = [Router.Role.classification, .routing, .documentSelection, .reasoning]
+                    .first(where: { Router.preference(for: $0).contains(model) }) else {
+                XCTFail("Missing manifest or role for \(model)"); continue
+            }
+            XCTAssertGreaterThan(metadata.fileCount, 0)
+            XCTAssertGreaterThan(metadata.totalBytes, 0)
+            let good = candidate(model)
+            XCTAssertEqual(Router.select(role: role, sensitivity: .publicData,
+                candidates: [good], budget: budget(.performance)), .model(model))
+            for bad in [candidate(model, fileCount: metadata.fileCount - 1),
+                        candidate(model, totalBytes: metadata.totalBytes - 1)] {
+                XCTAssertEqual(Router.select(role: role, sensitivity: .publicData,
+                    candidates: [bad], budget: budget(.performance)), .unavailable)
+            }
+        }
+    }
+
+    func testRejectsIncompleteArtifactReceiptsEvenWithMatchingModelAndRevision() {
+        let invalid = [candidate(.qwen3, fileCount: 1, totalBytes: 351383618),
+                       candidate(.qwen3, fileCount: 9, totalBytes: 123),
+                       candidate(.qwen3, fileCount: 10, totalBytes: 351383618)]
+        for model in invalid {
+            XCTAssertEqual(Router.select(role: .routing, sensitivity: .publicData,
+                candidates: [model], budget: budget()), .unavailable)
+        }
+        XCTAssertEqual(Router.select(role: .routing, sensitivity: .publicData,
+            candidates: [candidate(.qwen3, fileCount: 9, totalBytes: 351383618)], budget: budget()), .model(.qwen3))
     }
 }
