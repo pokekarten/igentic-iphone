@@ -63,6 +63,33 @@ struct LocalMixedTaskHistory: Sendable {
         return try load().entries
     }
 
+    /// Advisory counts only. No timestamps, receipt IDs, goals or source text.
+    /// Retained successful runs are a selected sample, not a success rate.
+    struct PlanningSummary: Equatable, Sendable {
+        let retained: Int
+        let searchOnly: Int
+        let noteOnly: Int
+        let searchThenNote: Int
+        let noteThenSearch: Int
+        let skippedSearch: Int
+        let skippedNote: Int
+
+        var promptContext: String {
+            "Retained runs: \(retained); search only: \(searchOnly); note only: \(noteOnly); search then note: \(searchThenNote); note then search: \(noteThenSearch); skipped search: \(skippedSearch); skipped note: \(skippedNote)."
+        }
+    }
+
+    func planningSummary() throws -> PlanningSummary {
+        let entries = try snapshot()
+        return .init(retained: entries.count,
+            searchOnly: entries.filter { $0.completed == [.search] }.count,
+            noteOnly: entries.filter { $0.completed == [.note] }.count,
+            searchThenNote: entries.filter { $0.completed == [.search, .note] }.count,
+            noteThenSearch: entries.filter { $0.completed == [.note, .search] }.count,
+            skippedSearch: entries.filter { $0.skipped == .search }.count,
+            skippedNote: entries.filter { $0.skipped == .note }.count)
+    }
+
     /// No implicit retention or eviction. A full history requires explicit clear.
     func append(_ entry: Entry, confirmedByOwner: Bool) throws {
         try authorize(.execute, confirmedByOwner: confirmedByOwner)
