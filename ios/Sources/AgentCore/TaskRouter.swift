@@ -48,20 +48,25 @@ public enum TaskRoute: Equatable, Sendable {
 public struct TaskRouter: Sendable {
     public init() {}
 
+    /// Pure metadata lookup, not an authorized route or execution.
+    func toolName(for intent: TaskIntent) -> String? {
+        intent == .unknown ? nil : intent.rawValue
+    }
+
     func route(_ task: TaskRequest) -> TaskRoute {
-        guard task.intent != .unknown else {
+        guard let name = toolName(for: task.intent) else {
             return .askClarification(reason: "Intent is unclear.")
         }
 
         switch task.intent {
         case .createReminder:
-            return .localTool(name: "createReminder", reason: "Reminder creation is a typed local action.")
+            return .localTool(name: name, reason: "Reminder creation is a typed local action.")
         case .summarizeNote:
-            return .localTool(name: "summarizeNote", reason: "Note summarization must stay local unless policy allows delegation.")
+            return .localTool(name: name, reason: "Note summarization must stay local unless policy allows delegation.")
         case .findFile:
-            return .localTool(name: "findFile", reason: "File search starts with local metadata and permissions.")
+            return .localTool(name: name, reason: "File search starts with local metadata and permissions.")
         case .requestApproval:
-            return .localTool(name: "requestApproval", reason: "Approval is a first-class local action.")
+            return .localTool(name: name, reason: "Approval is a first-class local action.")
         case .unknown:
             return .askClarification(reason: "Intent is unclear.")
         }
