@@ -87,4 +87,20 @@ final class LocalEvidenceTaskTests: XCTestCase {
             XCTAssertEqual($0 as? LocalEvidenceTask.Failure, .policyDenied)
         }
     }
+    func testRestrictedContentOutsideSelectedLinesCannotContributeEvidence() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LocalWorkspaceStore(directory: root)
+        let restricted = ["DE", "89", "3704", "0044", "0532", "0130", "00"].joined()
+        let source = "Budget 42\nKonto " + restricted
+        try store.apply(store.preview(name: "a", text: source), confirmedByOwner: true)
+        for mode: LocalEvidenceTask.Mode in [.literal, .allTerms, .adaptive] {
+            XCTAssertThrowsError(try LocalEvidenceTask.run(query: "Budget", mode: mode, workspace: root)) {
+                XCTAssertEqual($0 as? LocalEvidenceTask.Failure, .policyDenied)
+            }
+        }
+        try store.apply(store.preview(name: "b", text: "Raum Zeder"), confirmedByOwner: true)
+        XCTAssertEqual(try LocalEvidenceTask.run(query: "Zeder", mode: .literal, workspace: root).includedLines, 1)
+        XCTAssertEqual(try store.read(name: "a"), source)
+    }
 }

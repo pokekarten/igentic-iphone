@@ -143,8 +143,8 @@ var directory: ObjCBool = false
 guard FileManager.default.fileExists(atPath: root.path, isDirectory: &directory), directory.boolValue else {
     FileHandle.standardError.write(Data("Workspace unavailable.\n".utf8)); exit(3)
 }
+let result: LocalEvidenceTask.Result
 do {
-    let result: LocalEvidenceTask.Result
     if let queue, let jobID {
         result = try queue.runNext(id: jobID, query: taskArgs[2], mode: mode, workspace: root, restartAttempt: restartID)
     } else if let checkpoint {
@@ -152,9 +152,15 @@ do {
     } else {
         result = try LocalEvidenceTask.run(query: taskArgs[2], mode: mode, workspace: root)
     }
-    print(result.report)
-    let steps = result.completed.map(\.rawValue).joined(separator: ",")
-    FileHandle.standardError.write(Data("completed=\(steps) evidence=\(result.includedLines)/\(result.matchingLines) modes=\(result.attemptedModes.map(\.rawValue).joined(separator: ","))\n".utf8))
 } catch {
-    FileHandle.standardError.write(Data("Local task not completed. No result published.\n".utf8)); exit(4)
+    fail("Local task not completed. No result published.", code: 4)
 }
+// Completion and delivery are separate: a persisted completed task must not
+// be replayed merely because stdout fails or delivers only part of its result.
+do {
+    try FileHandle.standardOutput.write(contentsOf: Data((result.report + "\n").utf8))
+} catch {
+    fail("Local task completed, but result delivery failed; output may be incomplete. Inspect persisted status before retrying.", code: 5)
+}
+let steps = result.completed.map(\.rawValue).joined(separator: ",")
+FileHandle.standardError.write(Data("completed=\(steps) evidence=\(result.includedLines)/\(result.matchingLines) modes=\(result.attemptedModes.map(\.rawValue).joined(separator: ","))\n".utf8))

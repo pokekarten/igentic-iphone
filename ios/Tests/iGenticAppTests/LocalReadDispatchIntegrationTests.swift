@@ -13,11 +13,15 @@ final class LocalReadDispatchIntegrationTests: XCTestCase {
         XCTAssertThrowsError(try LocalEvidenceTask.run(query: restricted, mode: .literal, workspace: root) { stages.append($0) })
         XCTAssertTrue(stages.isEmpty)
         XCTAssertThrowsError(try LocalEvidenceTask.run(query: "Konto", mode: .literal, workspace: root) { stages.append($0) })
-        XCTAssertEqual(stages, [.authorize, .retrieve])
+        XCTAssertEqual(stages, [.authorize])
         stages = []
-        let result = try LocalEvidenceTask.run(query: "Budget", mode: .literal, workspace: root) { stages.append($0) }
+        XCTAssertThrowsError(try LocalEvidenceTask.run(query: "Budget", mode: .literal, workspace: root) { stages.append($0) })
+        XCTAssertEqual(stages, [.authorize])
+        try store.apply(store.preview(name: "b", text: "Raum Zeder"), confirmedByOwner: true)
+        stages = []
+        let result = try LocalEvidenceTask.run(query: "Zeder", mode: .literal, workspace: root) { stages.append($0) }
         XCTAssertEqual(stages, [.authorize, .retrieve, .validate])
-        XCTAssertTrue(result.report.hasSuffix("[a:1] Budget 42"))
+        XCTAssertTrue(result.report.hasSuffix("[b:1] Raum Zeder"))
         XCTAssertEqual(try store.read(name: "a"), "Budget 42\nKonto " + restricted)
     }
 }
