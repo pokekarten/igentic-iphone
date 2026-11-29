@@ -15,6 +15,7 @@ public enum LocalEvidenceTask {
         public let completed: [Step]
         public let audit: [AuditEventMetadata]
         public let attemptedModes: [Mode]
+        let sourceReport: LocalWorkspaceSearch.Report
     }
 
     /// Deterministic plan for this particular task, not a general LLM planner.
@@ -77,6 +78,6 @@ public enum LocalEvidenceTask {
         try Task.checkCancellation()
         try progress(.validate)
         return .init(report: report.text, matchingLines: report.matchingLines,
-            includedLines: report.includedLines, completed: plan, audit: audit.metadataSnapshot(), attemptedModes: attemptedModes)
+            includedLines: report.includedLines, completed: plan, audit: audit.metadataSnapshot(), attemptedModes: attemptedModes, sourceReport: report)
     }
 }

@@ -73,28 +73,35 @@ public struct LocalWorkspaceView: View {
                     }
                     .disabled(report.includedLines == 0)
                     .accessibilityIdentifier("igentic-workspace-report-draft")
-                    #if canImport(Vision) && canImport(FoundationModels)
-                    TextField("Frage an die gefundenen Quellen", text: $focus)
-                        .accessibilityIdentifier("igentic-workspace-agent-focus")
+
+                }
+                #if canImport(Vision) && canImport(FoundationModels)
+                TextField("Frage an die gefundenen Quellen", text: $focus)
+                    .accessibilityIdentifier("igentic-workspace-agent-focus")
+                Button("Agentenauftrag starten (adaptive Suche + lokale KI)") { startRefinement(nil) }
+                    .accessibilityIdentifier("igentic-workspace-agent-task")
+                    .disabled(job != nil || scenePhase != .active || query.isEmpty
+                              || !AgentLoopDocumentWorkflow.allowedFocus(focus))
+                if let report {
                     Button("Lokale KI: relevante Quellzeilen auswählen") { startRefinement(report) }
                         .accessibilityIdentifier("igentic-workspace-agent-start")
                         .disabled(job != nil || scenePhase != .active || report.includedLines == 0
                                   || !AgentLoopDocumentWorkflow.allowedFocus(focus))
-                    if job != nil {
-                        ProgressView("Lokale Auswahl läuft")
-                        Button("Auswahl abbrechen") { stopRefinement() }
-                    }
-                    if let refinementStatus { Text(refinementStatus).font(.footnote) }
-                    if let refined {
-                        Text(refined.text).textSelection(.enabled)
-                            .accessibilityIdentifier("igentic-workspace-agent-result")
-                        Button("KI-Auswahl in Notiz-Editor übernehmen (Entwurf ersetzen)") {
-                            preview = nil; name = "quellenauswahl"; draft = refined.text
-                            feedback = "Auswahl als Entwurf übernommen. Prüfe Quellen und Inhalt vor dem Speichern."
-                        }
-                    }
-                    #endif
                 }
+                if job != nil {
+                    ProgressView("Lokale Auswahl läuft")
+                    Button("Auswahl abbrechen") { stopRefinement() }
+                }
+                if let refinementStatus { Text(refinementStatus).font(.footnote) }
+                if let refined {
+                    Text(refined.text).textSelection(.enabled)
+                        .accessibilityIdentifier("igentic-workspace-agent-result")
+                    Button("KI-Auswahl in Notiz-Editor übernehmen (Entwurf ersetzen)") {
+                        preview = nil; name = "quellenauswahl"; draft = refined.text
+                        feedback = "Auswahl als Entwurf übernommen. Prüfe Quellen und Inhalt vor dem Speichern."
+                    }
+                }
+                #endif
                 Text("Nur bereits gespeicherte iGentic-Notizen. Im Wortmodus müssen alle Suchwörter in derselben Notiz vorkommen; die Treffer werden nach Anzahl passender Zeilen sortiert. Die normale Suche zeigt nur Dateinamen und Zeilenzahl. Der ausdrücklich gestartete Belegauszug zeigt bis zu acht vollständige passende Zeilen (je höchstens 512 Bytes) mit Quellenangabe in Namens- und Zeilenreihenfolge. Die optionale KI-Auswahl verarbeitet nur diese Treffer lokal mit Apple Foundation Models. Keine Cloud, kein automatisches Indexieren.")
                     .font(.footnote)
             }
@@ -165,18 +172,25 @@ public struct LocalWorkspaceView: View {
     }
 
     #if canImport(Vision) && canImport(FoundationModels)
-    private func startRefinement(_ report: LocalWorkspaceSearch.Report) {
+    private func startRefinement(_ report: LocalWorkspaceSearch.Report?) {
         guard job == nil, scenePhase == .active else { return }
-        let token = UUID(), question = focus
+        let token = UUID(), question = focus, search = query
         generation = token; refined = nil; refinementStatus = nil
+        if report == nil { self.report = nil; searchHits = nil; searchStatus = nil }
         job = Task { @MainActor in
             defer { job = nil }
-            let result = await LocalWorkspaceAgent.refineOnDevice(report: report, focus: question)
+            let result: LocalWorkspaceAgent.Result
+            if let report {
+                result = await LocalWorkspaceAgent.refineOnDevice(report: report, focus: question)
+            } else {
+                result = await LocalWorkspaceAgent.runTaskOnDevice(query: search, focus: question,
+                    workspace: LocalWorkspaceStore.defaultDirectory())
+            }
             guard !Task.isCancelled, generation == token, scenePhase == .active else { return }
             refined = result.report
             refinementStatus = result.outcome == .completed
                 ? "Lokale KI-Auswahl abgeschlossen. Bitte fachlich prüfen."
-                : "Keine bestätigte KI-Auswahl (\(result.outcome.rawValue)). Belegauszug bleibt verfügbar."
+                : "Keine bestätigte KI-Auswahl (\(result.outcome.rawValue))."
         }
     }
     #endif

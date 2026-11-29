@@ -89,4 +89,51 @@ final class LocalWorkspaceAgentTests: XCTestCase {
         XCTAssertEqual(late.outcome, .expired)
         XCTAssertNil(late.report)
     }
+    @MainActor
+    func testCombinedAgentUsesActualAdaptiveRetrievalAndVerifiedSelection() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LocalWorkspaceStore(directory: root)
+        try store.apply(store.preview(name: "a", text: "Budget 42\n\nRaum Zeder"), confirmedByOwner: true)
+        try store.apply(store.preview(name: "b", text: "Budget 17"), confirmedByOwner: true)
+        var calls = 0
+        let result = await LocalWorkspaceAgent.runTask(query: "budget zeder", focus: "Welcher Raum?", workspace: root,
+            available: { true }, select: { focus, lines in
+                calls += 1
+                XCTAssertEqual(focus, "Welcher Raum?")
+                XCTAssertEqual(lines, ["Budget 42", "Raum Zeder"])
+                return [2]
+            }, elapsed: { 0 })
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(result.outcome, .completed)
+        let report = try XCTUnwrap(result.report)
+        XCTAssertTrue(report.text.hasSuffix("[a:3] Raum Zeder"))
+        XCTAssertEqual(try store.listNames(), ["a", "b"])
+        XCTAssertEqual(try store.read(name: "a"), "Budget 42\n\nRaum Zeder")
+        let draft = try store.preview(name: "auswahl", text: report.text)
+        XCTAssertThrowsError(try store.apply(draft, confirmedByOwner: false))
+        try store.apply(draft, confirmedByOwner: true)
+        XCTAssertEqual(try LocalWorkspaceStore(directory: root).read(name: "auswahl"), report.text)
+    }
+
+    @MainActor
+    func testCombinedAgentStopsBeforeInferenceOnNoEvidencePolicyOrDeadline() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LocalWorkspaceStore(directory: root)
+        try store.apply(store.preview(name: "a", text: "Budget 42"), confirmedByOwner: true)
+        let restricted = ["DE", "89", "3704", "0044", "0532", "0130", "00"].joined()
+        try store.apply(store.preview(name: "b", text: "Konto " + restricted), confirmedByOwner: true)
+        for (query, expected) in [("Absent", AgentLoopDocumentResult.Outcome.selectionRejected), ("Konto", .inputRejected)] {
+            let result = await LocalWorkspaceAgent.runTask(query: query, focus: "Welche Angabe?", workspace: root,
+                available: { true }, select: { _, _ in XCTFail("unexpected inference"); return [1] }, elapsed: { 0 })
+            XCTAssertEqual(result.outcome, expected)
+            XCTAssertNil(result.report)
+        }
+        var calls = 0
+        let expired = await LocalWorkspaceAgent.runTask(query: "Budget", focus: "Welche Angabe?", workspace: root,
+            available: { true }, select: { _, _ in XCTFail("expired task"); return [1] }, elapsed: { calls += 1; return calls == 1 ? 0 : 60 })
+        XCTAssertEqual(expired.outcome, .expired)
+        XCTAssertNil(expired.report)
+    }
 }
