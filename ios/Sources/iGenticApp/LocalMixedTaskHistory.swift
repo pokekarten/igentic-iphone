@@ -12,7 +12,9 @@ struct LocalMixedTaskHistory: Sendable {
     typealias Entry = LocalMixedReadPlan.Receipt
     static let capacity = 32
     enum Failure: Error, Equatable { case confirmationRequired, denied, full, duplicate, invalid }
-    private struct Record: LocalEvidenceStateRecord {
+    // Keep the generic record module-internal, like LocalEvidenceQueue.Record.
+    // Apple Swift 6.4 emitted invalid external linkage for the private nested type.
+    struct Record: LocalEvidenceStateRecord {
         let schema: Int
         var entries: [Entry]
         var valid: Bool {
