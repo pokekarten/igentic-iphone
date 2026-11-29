@@ -52,8 +52,16 @@ public enum AgentLoopTaskBridge {
     /// Only shown by an explicit ShareLink; the operating system then lets
     /// the owner choose ChatGPT or another destination and review the text.
     public static func shareText(_ instruction: String) -> String? {
+        // Validate the entire input before trimming; a small grapheme count
+        // is not a byte bound and must not hide oversized or malformed text.
+        guard instruction.utf8.count <= AgentHomeCommandRouter.maximumInputBytes,
+              instruction.count <= AgentHomeCommandRouter.maximumInputCharacters,
+              !instruction.unicodeScalars.contains(where: {
+                  ($0.value < 32 && $0.value != 9 && $0.value != 10)
+                      || (127...159).contains($0.value)
+              }) else { return nil }
         let cleaned = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty && cleaned.count <= 512 else { return nil }
+        guard !cleaned.isEmpty else { return nil }
         let proposal = preview(cleaned)
         return "iGentic – manuell geteilter Auftrag:\n\(cleaned)\n\n" +
             "Vorschlag: \(proposal.title). Bitte nur beraten; keine iPhone-Aktion ohne separate Freigabe."

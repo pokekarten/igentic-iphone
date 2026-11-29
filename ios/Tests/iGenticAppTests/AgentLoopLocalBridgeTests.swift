@@ -55,4 +55,17 @@ final class AgentLoopLocalBridgeTests: XCTestCase {
         XCTAssertTrue(message?.contains("keine iPhone-Aktion ohne separate Freigabe") == true)
         XCTAssertFalse(message?.contains("igentic://") == true)
     }
+
+    func testManualShareEnforcesRawByteAndControlBounds() {
+        let cluster = "a" + String(repeating: "\u{0301}", count: 1024)
+        XCTAssertEqual(cluster.count, 1)
+        XCTAssertGreaterThan(cluster.utf8.count, AgentHomeCommandRouter.maximumInputBytes)
+        for invalid in [cluster, "Status\u{0000}", "Status\u{009B}", String(repeating: " ", count: 2048) + "Status"] {
+            XCTAssertNil(AgentLoopTaskBridge.shareText(invalid))
+        }
+        let boundary = String(repeating: "😀", count: 512)
+        XCTAssertEqual(boundary.utf8.count, AgentHomeCommandRouter.maximumInputBytes)
+        XCTAssertNotNil(AgentLoopTaskBridge.shareText(boundary))
+        XCTAssertNotNil(AgentLoopTaskBridge.shareText("Offline\nTextentwurf\tbitte"))
+    }
 }
