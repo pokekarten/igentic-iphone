@@ -39,6 +39,7 @@ public enum LocalEvidenceVerification {
 
     private static func execute(workspace: URL, input: String,
                                 load: @escaping (LocalWorkspaceStore) throws -> [LocalWorkspaceSearch.SourceLine]) throws -> Result {
+        let audit = AuditLog()
         let executor = try LocalReadToolExecutor<Result>(bindings: [
             .init(intent: .findFile, definition: .init(name: "findFile", requiredDataLevel: .contextualPrivateData,
                 actionRisk: .read, description: "Verify local source citations"), invoke: { _ in
@@ -48,6 +49,19 @@ public enum LocalEvidenceVerification {
                 for name in Set(sources.map(\.name)).sorted() {
                     try Task.checkCancellation()
                     guard let text = try store.read(name: name) else { continue }
+                    // A previously permitted citation does not authorize a newly
+                    // restricted source note. Apply the same full-source policy
+                    // as evidence retrieval before comparing any source bytes.
+                    let detection = SensitiveDataDetector().detect(in: text)
+                    let classification = DataClassification.effectiveClassification(
+                        baseClassification: .init(level: .contextualPrivateData, reason: "Local source note"),
+                        detectorResult: detection)
+                    let decision = PolicyEngine().decide(.init(privacyMode: .localOnly,
+                        dataClassification: classification, actionRisk: .read, requestedDelegationTarget: .localDevice,
+                        sensitiveDataFindings: detection.findings))
+                    audit.record(.init(type: decision.isAllowed && !decision.requiresApproval ? .policyDecision : .blocked,
+                        message: "Local citation source policy checked.", dataSensitivity: classification.level))
+                    guard decision.isAllowed, !decision.requiresApproval else { throw Failure.policyDenied }
                     let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
                     for source in sources where source.name == name {
                         if source.number > 0, source.number <= lines.count,
@@ -59,7 +73,7 @@ public enum LocalEvidenceVerification {
         ])
         return try executor.execute(.init(userText: input, intent: .findFile,
             dataClassification: .init(level: .contextualPrivateData, reason: "Local report verification"),
-            actionRisk: .read, requestedDelegationTarget: .localDevice), audit: AuditLog())
+            actionRisk: .read, requestedDelegationTarget: .localDevice), audit: audit)
     }
     /// Parse only the exact report format produced by LocalEvidenceReport.
     /// Reject malformed records in full before reading any cited note.
