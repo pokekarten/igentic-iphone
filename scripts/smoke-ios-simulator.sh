@@ -28,8 +28,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-xcrun simctl boot "${SIMULATOR_UDID}" 2>/dev/null || true
-# Fail with a clear infrastructure error rather than hanging indefinitely.
+# bootstatus -b starts a shutdown simulator itself. Keep both startup and
+# readiness inside the same 240-second deadline; an explicit unbounded boot
+# before this gate can hang or hide its exit status.
 python3 - "${SIMULATOR_UDID}" <<'PYBOOT'
 import subprocess
 import sys
