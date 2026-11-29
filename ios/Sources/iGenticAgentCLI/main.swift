@@ -10,7 +10,7 @@ import Glibc
 // Output contains selected local evidence; use only in a private terminal.
 let args = Array(CommandLine.arguments.dropFirst())
 if args == ["--help"] {
-    print("Usage: iGenticAgentCLI report WORKSPACE literal|allTerms|adaptive QUERY\nCheckpoint: iGenticAgentCLI checkpoint STATE WORKSPACE literal|allTerms|adaptive QUERY\nStatus: iGenticAgentCLI status STATE\nRestart interrupted read with fresh input: iGenticAgentCLI restart STATE ID WORKSPACE literal|allTerms|adaptive QUERY\nQueue: iGenticAgentCLI queue-add|queue-list|queue-prune STATE\nRun first slot: iGenticAgentCLI queue-run STATE ID WORKSPACE literal|allTerms|adaptive QUERY\nRestart first slot: iGenticAgentCLI queue-restart STATE ID ATTEMPT WORKSPACE literal|allTerms|adaptive QUERY\nSTATE must be an existing owner-private directory. Local read-only evidence task. Use synthetic queries; command arguments and output may be visible to local processes or logs.")
+    print("Usage: iGenticAgentCLI report WORKSPACE literal|allTerms|adaptive QUERY\nCheckpoint: iGenticAgentCLI checkpoint STATE WORKSPACE literal|allTerms|adaptive QUERY\nStatus: iGenticAgentCLI status STATE\nRestart interrupted read with fresh input: iGenticAgentCLI restart STATE ID WORKSPACE literal|allTerms|adaptive QUERY\nQueue: iGenticAgentCLI queue-add|queue-list|queue-prune STATE\nRun first slot: iGenticAgentCLI queue-run STATE ID WORKSPACE literal|allTerms|adaptive QUERY\nRestart first slot: iGenticAgentCLI queue-restart STATE ID ATTEMPT WORKSPACE literal|allTerms|adaptive QUERY\nCancel abandoned checkpoint: iGenticAgentCLI cancel STATE ID\nCancel first queue slot: iGenticAgentCLI queue-cancel STATE ID [ATTEMPT]\nSTATE must be an existing owner-private directory. Local read-only evidence task. Use synthetic queries; command arguments and output may be visible to local processes or logs.")
     exit(0)
 }
 func fail(_ message: String, code: Int32) -> Never {
@@ -38,6 +38,25 @@ if args.count == 2, ["queue-add", "queue-list", "queue-prune"].contains(args[0])
         }
         exit(0)
     } catch { fail("Queue unavailable.", code: 4) }
+}
+if args.first == "cancel" || args.first == "queue-cancel" {
+    guard (args.count == 3 || (args.first == "queue-cancel" && args.count == 4)),
+          !args[1].isEmpty, let id = UUID(uuidString: args[2]) else {
+        fail("Invalid arguments. See --help.", code: 2)
+    }
+    let state = URL(fileURLWithPath: args[1], isDirectory: true)
+    do {
+        if args[0] == "cancel" {
+            let record = try LocalEvidenceCheckpoint(directory: state).cancel(id: id)
+            print("id=\(record.id.uuidString) status=\(record.status.rawValue)")
+        } else {
+            let attempt = args.count == 4 ? UUID(uuidString: args[3]) : nil
+            guard args.count == 3 || attempt != nil else { fail("Invalid attempt ID.", code: 2) }
+            let job = try LocalEvidenceQueue(directory: state).cancelNext(id: id, attempt: attempt)
+            print("id=\(job.id.uuidString) status=\(job.status.rawValue)")
+        }
+        exit(0)
+    } catch { fail("Cancellation not completed.", code: 4) }
 }
 let taskArgs: [String]
 var checkpoint: LocalEvidenceCheckpoint?

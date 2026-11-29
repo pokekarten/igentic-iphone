@@ -12,19 +12,20 @@ public struct LocalEvidenceQueue: Sendable {
     public static let capacity = 16
     public enum Failure: Error, Equatable { case full, notNext, recoveryRequired, staleRecovery, invalid }
     public struct Job: Codable, Equatable, Sendable {
-        public enum Status: String, Codable, Sendable { case pending, running, completed, stopped }
+        public enum Status: String, Codable, Sendable { case pending, running, completed, stopped, cancelled }
         public let id: UUID
         public internal(set) var attempt: UUID?
         public internal(set) var status: Status
         public internal(set) var stages: [LocalEvidenceTask.Step]
 
-        var terminal: Bool { status == .completed || status == .stopped }
+        var terminal: Bool { status == .completed || status == .stopped || status == .cancelled }
         var valid: Bool {
             let plan = LocalEvidenceTask.plan
             guard stages.count <= plan.count, stages == Array(plan.prefix(stages.count)) else { return false }
             switch status {
             case .pending: return attempt == nil && stages.isEmpty
             case .running, .stopped: return attempt != nil
+            case .cancelled: return attempt != nil || stages.isEmpty
             case .completed: return attempt != nil && stages == plan
             }
         }
@@ -72,6 +73,21 @@ public struct LocalEvidenceQueue: Sendable {
         record.jobs.removeAll(where: \.terminal)
         try storage.save(record)
         return count - record.jobs.count
+    }
+
+    /// Abandon the first unfinished slot; a live worker holds the lock.
+    public func cancelNext(id: UUID, attempt: UUID? = nil) throws -> Job {
+        try Task.checkCancellation()
+        let fd = try storage.lock(); defer { _ = close(fd) }
+        var record = try load()
+        guard let index = record.jobs.firstIndex(where: { !$0.terminal }), record.jobs[index].id == id else {
+            throw Failure.notNext
+        }
+        guard record.jobs[index].attempt == attempt else { throw Failure.staleRecovery }
+        try Task.checkCancellation()
+        record.jobs[index].status = .cancelled
+        try storage.save(record)
+        return record.jobs[index]
     }
 
     public func runNext(id: UUID, query: String, mode: LocalEvidenceTask.Mode, workspace: URL,

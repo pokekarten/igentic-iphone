@@ -11,7 +11,7 @@ import Glibc
 public struct LocalEvidenceCheckpoint: Sendable {
     public enum Failure: Error, Equatable { case unsafeDirectory, busy, invalid, recoveryRequired, staleRecovery }
     public struct Record: LocalEvidenceStateRecord, Equatable, Sendable {
-        public enum Status: String, Codable, Sendable { case running, completed, stopped }
+        public enum Status: String, Codable, Sendable { case running, completed, stopped, cancelled }
         let schema: Int
         public let id: UUID
         public internal(set) var status: Status
@@ -34,6 +34,19 @@ public struct LocalEvidenceCheckpoint: Sendable {
         let fd = try storage.lock()
         defer { _ = close(fd) }
         return try storage.load()
+    }
+
+    /// Abandon a persisted running attempt without re-executing its task.
+    public func cancel(id: UUID) throws -> Record {
+        try Task.checkCancellation()
+        let fd = try storage.lock(); defer { _ = close(fd) }
+        guard var record = try storage.load(), record.id == id, record.status == .running else {
+            throw Failure.staleRecovery
+        }
+        try Task.checkCancellation()
+        record.status = .cancelled
+        try storage.save(record)
+        return record
     }
 
     public func run(query: String, mode: LocalEvidenceTask.Mode, workspace: URL,
