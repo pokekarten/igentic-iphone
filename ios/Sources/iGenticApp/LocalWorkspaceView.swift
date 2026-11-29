@@ -118,6 +118,14 @@ public struct LocalWorkspaceView: View {
                         feedback = "Notiz lokal geladen oder neu angelegt."
                     } catch { feedback = "Nicht lesbar: \(error.localizedDescription)" }
                 }
+                Button("Gespeicherten Arbeitsbericht prüfen") {
+                    do {
+                        let check = try LocalEvidenceVerification.verifySaved(name: name, workspace: LocalWorkspaceStore.defaultDirectory())
+                        feedback = "Gespeicherte Quellen: \(check.unchanged) von \(check.checked) Zitaten unverändert; \(check.changedOrMissing) verändert oder nicht vorhanden. Keine Echtheitsprüfung."
+                    } catch { feedback = "Keine bestätigte Quellenprüfung des gespeicherten Berichts." }
+                }
+                .accessibilityIdentifier("igentic-workspace-verify-saved-report")
+                .disabled(job != nil || scenePhase != .active || name.isEmpty)
                 TextEditor(text: $draft)
                     .frame(minHeight: 130)
                     .accessibilityIdentifier("igentic-workspace-editor")
