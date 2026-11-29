@@ -25,24 +25,41 @@ public enum LocalEvidenceTask {
         try run(query: query, mode: mode, workspace: workspace, progress: { _ in })
     }
 
+    private struct Retrieval {
+        let report: LocalWorkspaceSearch.Report
+        let attemptedModes: [Mode]
+    }
+
     static func run(query: String, mode: Mode, workspace: URL,
                     progress: (Step) throws -> Void) throws -> Result {
-        let store = LocalWorkspaceStore(directory: workspace, createDirectoryIfMissing: false)
-        try Task.checkCancellation()
         let audit = AuditLog()
-        let registry = ToolRegistry(tools: [.init(name: "findFile", requiredDataLevel: .contextualPrivateData,
-            actionRisk: .read, description: "Bounded local workspace evidence search")])
-        let kernel = AgentKernel(auditLog: audit, toolRegistry: registry)
-        let response = kernel.handle(.init(userText: query, intent: .findFile,
-            dataClassification: .init(level: .contextualPrivateData, reason: "Owner-selected workspace"),
-            actionRisk: .read, requestedDelegationTarget: .localDevice), privacyMode: .localOnly)
-        guard response.policyDecision.isAllowed, !response.policyDecision.requiresApproval,
-              response.approvalStatus == .notRequired,
-              case .localTool(let tool, _) = response.route, tool == "findFile" else {
-            throw Failure.policyDenied
-        }
+        let store = LocalWorkspaceStore(directory: workspace, createDirectoryIfMissing: false)
+        let retrieval: Retrieval
+        do {
+            retrieval = try withoutActuallyEscaping(progress) { callback in
+                let executor = try LocalReadToolExecutor<Retrieval>(bindings: [
+                    .init(intent: .findFile, definition: .init(name: "findFile", requiredDataLevel: .contextualPrivateData,
+                        actionRisk: .read, description: "Bounded local workspace evidence search"), invoke: { authorizedQuery in
+                        try callback(.authorize)
+                        return try retrieve(query: authorizedQuery, mode: mode, store: store, progress: callback)
+                    }, releaseText: { $0.report.text })
+                ])
+                return try executor.execute(.init(userText: query, intent: .findFile,
+                    dataClassification: .init(level: .contextualPrivateData, reason: "Owner-selected workspace"),
+                    actionRisk: .read, requestedDelegationTarget: .localDevice), audit: audit)
+            }
+        } catch LocalReadToolExecutor<Retrieval>.Failure.outputTooLarge { throw Failure.invalidResult }
+        catch is LocalReadToolExecutor<Retrieval>.Failure { throw Failure.policyDenied }
         try Task.checkCancellation()
-        try progress(.authorize)
+        try progress(.validate)
+        let report = retrieval.report
+        return .init(report: report.text, matchingLines: report.matchingLines,
+            includedLines: report.includedLines, completed: plan, audit: audit.metadataSnapshot(),
+            attemptedModes: retrieval.attemptedModes, sourceReport: report)
+    }
+
+    private static func retrieve(query: String, mode: Mode, store: LocalWorkspaceStore,
+                                 progress: (Step) throws -> Void) throws -> Retrieval {
         var history: [LocalEvidencePlanner.Observation] = []
         var attemptedModes: [Mode] = []
         var evidence: LocalWorkspaceSearch.Report?
@@ -65,19 +82,6 @@ public enum LocalEvidenceTask {
         guard LocalEvidencePlanner.allowedNext(mode: mode, history: history) == .finish,
               report.includedLines <= report.matchingLines,
               report.text.utf8.count <= LocalWorkspaceStore.maximumTextBytes else { throw Failure.invalidResult }
-        // The query alone does not determine the sensitivity of the result.
-        // Reclassify actual output locally and stop if owner approval is needed.
-        let classification = DataClassification.effectiveClassification(
-            baseClassification: .init(level: .contextualPrivateData, reason: "Local evidence"),
-            detectorResult: SensitiveDataDetector().detect(in: report.text))
-        let release = PolicyEngine().decide(.init(privacyMode: .localOnly,
-            dataClassification: classification, actionRisk: .read, requestedDelegationTarget: .localDevice))
-        audit.record(.init(type: release.isAllowed && !release.requiresApproval ? .policyDecision : .blocked,
-            message: "Local evidence release policy checked.", dataSensitivity: classification.level))
-        guard release.isAllowed, !release.requiresApproval else { throw Failure.policyDenied }
-        try Task.checkCancellation()
-        try progress(.validate)
-        return .init(report: report.text, matchingLines: report.matchingLines,
-            includedLines: report.includedLines, completed: plan, audit: audit.metadataSnapshot(), attemptedModes: attemptedModes, sourceReport: report)
+        return Retrieval(report: report, attemptedModes: attemptedModes)
     }
 }
