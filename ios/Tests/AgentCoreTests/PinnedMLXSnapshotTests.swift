@@ -123,3 +123,15 @@ final class PinnedMLXSnapshotTests: XCTestCase {
         #endif
     }
 }
+
+extension PinnedMLXSnapshotTests {
+    @MainActor
+    func testCancelledVerificationStopsBeforeArtifactAccess() async {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let result = await Task.detached {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return PinnedMLXSnapshot.verifyQwen3(directory: folder)
+        }.value
+        XCTAssertEqual(result, .failure(.cancelled))
+    }
+}

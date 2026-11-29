@@ -16,7 +16,7 @@ public enum PinnedMLXSnapshot {
     public static let license = "Apache-2.0"
 
     public enum Rejection: Error, Equatable, Sendable {
-        case invalidDirectory, unexpectedFiles, invalidFile, sizeMismatch, digestMismatch, digestUnavailable
+        case invalidDirectory, unexpectedFiles, invalidFile, sizeMismatch, digestMismatch, digestUnavailable, cancelled
     }
     public struct Receipt: Equatable, Sendable {
         public let modelID: String
@@ -309,6 +309,7 @@ public enum PinnedMLXSnapshot {
     }
 
     static func verify(directory: URL, entries: [Entry]) -> Result<Int64, Rejection> {
+        guard !Task.isCancelled else { return .failure(.cancelled) }
         #if canImport(CryptoKit) && (canImport(Darwin) || canImport(Glibc))
         guard directory.isFileURL else { return .failure(.invalidDirectory) }
         let dir = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
@@ -320,6 +321,7 @@ public enum PinnedMLXSnapshot {
         }
         var total: Int64 = 0
         for entry in entries {
+            guard !Task.isCancelled else { return .failure(.cancelled) }
             let fd = openat(dir, entry.name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
             guard fd >= 0 else { return .failure(.invalidFile) }
             defer { _ = close(fd) }
@@ -332,6 +334,7 @@ public enum PinnedMLXSnapshot {
             var buffer = [UInt8](repeating: 0, count: 1_048_576)
             var count: Int64 = 0
             while true {
+                guard !Task.isCancelled else { return .failure(.cancelled) }
                 let n = read(fd, &buffer, buffer.count)
                 guard n >= 0 else { return .failure(.invalidFile) }
                 if n == 0 { break }
@@ -346,6 +349,7 @@ public enum PinnedMLXSnapshot {
             guard digest == entry.digest else { return .failure(.digestMismatch) }
             total += count
         }
+        guard !Task.isCancelled else { return .failure(.cancelled) }
         return .success(total)
         #else
         return .failure(.digestUnavailable)

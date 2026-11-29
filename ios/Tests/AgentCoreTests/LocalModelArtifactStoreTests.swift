@@ -157,3 +157,30 @@ extension LocalModelArtifactStoreTests {
         }
     }
 }
+
+extension LocalModelArtifactStoreTests {
+    func testCancelledDigestNeverPublishesAndReleasesLease() throws {
+        try fixture { source, root, store in
+            XCTAssertThrowsError(try store.importSnapshot(from: source, entries: entries, verify: { _ in .failure(.cancelled) })) {
+                XCTAssertTrue($0 is CancellationError)
+            }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: installed(root).path))
+            try assertNoStage(root)
+            XCTAssertEqual(try store.importSnapshot(from: source, entries: entries, verify: verify), receipt())
+        }
+    }
+
+    @MainActor
+    func testCancelledVerificationDoesNotCreateRoot() async {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LocalModelArtifactStore(root: root)
+        let cancelled = await Task.detached {
+            withUnsafeCurrentTask { $0?.cancel() }
+            do { _ = try store.verifyInstalledQwen(); return false }
+            catch { return error is CancellationError }
+        }.value
+        XCTAssertTrue(cancelled)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
+    }
+}

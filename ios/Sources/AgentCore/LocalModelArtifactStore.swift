@@ -27,8 +27,9 @@ public struct LocalModelArtifactStore: Sendable {
     /// Only the reviewed Qwen pin can be imported in this first slice. Exact
     /// bytes are verified after copying, not trusted from the source folder.
     public func importQwen(from source: URL) throws -> PinnedMLXSnapshot.Receipt {
+        try Task.checkCancellation()
         #if canImport(CryptoKit)
-        try importSnapshot(from: source, entries: PinnedMLXSnapshot.qwenFiles,
+        return try importSnapshot(from: source, entries: PinnedMLXSnapshot.qwenFiles,
                            verify: PinnedMLXSnapshot.verifyQwen3)
         #else
         throw Failure.digestUnavailable
@@ -38,11 +39,13 @@ public struct LocalModelArtifactStore: Sendable {
     /// Rehash rather than trusting a cached 'installed' flag. This is a byte
     /// receipt only; a future runtime needs its own exclusive load lease.
     public func verifyInstalledQwen() throws -> PinnedMLXSnapshot.Receipt {
-        try withLease {
+        try Task.checkCancellation()
+        return try withLease {
             guard try exists(destination) else { throw Failure.missing }
             try Task.checkCancellation()
-            let receipt = try PinnedMLXSnapshot.verifyQwen3(directory: destination).get()
+            let verification = PinnedMLXSnapshot.verifyQwen3(directory: destination)
             try Task.checkCancellation()
+            let receipt = try verification.get()
             return receipt
         }
     }
@@ -56,8 +59,9 @@ public struct LocalModelArtifactStore: Sendable {
     ) async throws -> T {
         try await withAsyncLease {
             guard try exists(destination) else { throw Failure.missing }
-            let receipt = try PinnedMLXSnapshot.verifyQwen3(directory: destination).get()
+            let verification = PinnedMLXSnapshot.verifyQwen3(directory: destination)
             try Task.checkCancellation()
+            let receipt = try verification.get()
             return try await operation(destination, receipt)
         }
     }
@@ -77,7 +81,8 @@ public struct LocalModelArtifactStore: Sendable {
     /// protection against a hostile ancestor or unrelated process writing it.
     func importSnapshot(from source: URL, entries: [PinnedMLXSnapshot.Entry],
                         verify: (URL) -> Result<PinnedMLXSnapshot.Receipt, PinnedMLXSnapshot.Rejection>) throws -> PinnedMLXSnapshot.Receipt {
-        try withLease {
+        try Task.checkCancellation()
+        return try withLease {
             try Task.checkCancellation()
             guard !(try exists(destination)) else { throw Failure.alreadyPresent }
             let total = entries.reduce(Int64(0)) { $0 + $1.bytes }
@@ -99,8 +104,11 @@ public struct LocalModelArtifactStore: Sendable {
                 try copy(entry: entry, sourceFD: sourceFD, to: stage.appendingPathComponent(entry.name))
             }
             let receipt: PinnedMLXSnapshot.Receipt
-            switch verify(stage) {
+            let verification = verify(stage)
+            try Task.checkCancellation()
+            switch verification {
             case .success(let value): receipt = value
+            case .failure(.cancelled): throw CancellationError()
             case .failure(.digestUnavailable): throw Failure.digestUnavailable
             case .failure: throw Failure.verificationFailed
             }
