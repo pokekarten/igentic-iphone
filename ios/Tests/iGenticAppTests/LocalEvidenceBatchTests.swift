@@ -69,4 +69,51 @@ final class LocalEvidenceBatchTests: XCTestCase {
             XCTAssertEqual(try queue.snapshot().map(\.status), [.completed, .pending])
         }
     }
+    func testSubmitAllocatesAndExecutesInOrder() throws {
+        try fixture { _, workspace, queue in
+            let data = Data(#"[{"mode":"adaptive","query":"Budget Zeder"},{"mode":"literal","query":"Raum"}]"#.utf8)
+            var ids: [UUID] = [], delivered: [UUID] = []
+            try LocalEvidenceBatch.submit(data, queue: queue, workspace: workspace, reserved: { ids = $0 }, deliver: { id, result in
+                delivered.append(id)
+                XCTAssertTrue(result.report.contains("[a:"))
+            })
+            XCTAssertEqual(ids.count, 2)
+            XCTAssertEqual(delivered, ids)
+            XCTAssertEqual(try queue.snapshot().map(\.id), ids)
+            XCTAssertEqual(try queue.snapshot().map(\.status), [.completed, .completed])
+        }
+    }
+
+    func testSubmitRejectsInvalidOrOverCapacityBeforeReservation() throws {
+        try fixture { _, workspace, queue in
+            let invalid = Data(#"[{"mode":"literal","query":"Budget"},{"mode":"adaptive","query":" "}]"#.utf8)
+            let valid = Data(#"[{"mode":"literal","query":"Budget"}]"#.utf8)
+            let data = Data(("[" + Array(repeating: #"{"mode":"literal","query":"Budget"}"#, count: 16).joined(separator: ",") + "]").utf8)
+            func submit(_ manifest: Data) throws {
+                try LocalEvidenceBatch.submit(manifest, queue: queue, workspace: workspace, reserved: { _ in XCTFail("unexpected reservation") }, deliver: { _, _ in XCTFail("unexpected execution") })
+            }
+            XCTAssertThrowsError(try submit(invalid))
+            XCTAssertTrue(try queue.snapshot().isEmpty)
+            let existing = try queue.enqueue()
+            XCTAssertThrowsError(try submit(valid)) { XCTAssertEqual($0 as? LocalEvidenceQueue.Failure, .unfinishedJobs) }
+            XCTAssertEqual(try queue.snapshot(), [existing])
+            _ = try queue.cancelNext(id: existing.id)
+            let before = try queue.snapshot()
+            XCTAssertThrowsError(try submit(data)) { XCTAssertEqual($0 as? LocalEvidenceQueue.Failure, .full) }
+            XCTAssertEqual(try queue.snapshot(), before)
+        }
+    }
+
+    func testSubmitFailurePreservesReservedRemainingSlots() throws {
+        try fixture { _, workspace, queue in
+            let data = Data(#"[{"mode":"literal","query":"Absent"},{"mode":"literal","query":"Budget"}]"#.utf8)
+            var ids: [UUID] = []
+            XCTAssertThrowsError(try LocalEvidenceBatch.submit(data, queue: queue, workspace: workspace, reserved: { ids = $0 }, deliver: { _, _ in XCTFail("unexpected delivery") }))
+            XCTAssertEqual(ids.count, 2)
+            XCTAssertEqual(try queue.snapshot().map(\.id), ids)
+            XCTAssertEqual(try queue.snapshot().map(\.status), [.stopped, .pending])
+            _ = try queue.runNext(id: ids[1], query: "Budget", mode: .literal, workspace: workspace)
+            XCTAssertEqual(try queue.snapshot().map(\.status), [.stopped, .completed])
+        }
+    }
 }

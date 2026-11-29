@@ -10,7 +10,7 @@ import Glibc
 /// paths or evidence are persisted. A running attempt blocks later slots.
 public struct LocalEvidenceQueue: Sendable {
     public static let capacity = 16
-    public enum Failure: Error, Equatable { case full, notNext, recoveryRequired, staleRecovery, invalid }
+    public enum Failure: Error, Equatable { case full, notNext, recoveryRequired, staleRecovery, invalid, unfinishedJobs }
     public struct Job: Codable, Equatable, Sendable {
         public enum Status: String, Codable, Sendable { case pending, running, completed, stopped, cancelled }
         public let id: UUID
@@ -65,6 +65,22 @@ public struct LocalEvidenceQueue: Sendable {
         try storage.save(record)
         return job
     }
+    /// Reserve a whole new batch in one atomic metadata update. Do not mix
+    /// a new submission with existing unfinished work.
+    func reserveBatch(count: Int) throws -> [Job] {
+        try Task.checkCancellation()
+        guard (1...Self.capacity).contains(count) else { throw Failure.invalid }
+        let fd = try storage.lock(); defer { _ = close(fd) }
+        var record = try load()
+        guard record.jobs.allSatisfy(\.terminal) else { throw Failure.unfinishedJobs }
+        guard record.jobs.count <= Self.capacity - count else { throw Failure.full }
+        let jobs = (0..<count).map { _ in Job(id: UUID(), attempt: nil, status: .pending, stages: []) }
+        record.jobs.append(contentsOf: jobs)
+        try Task.checkCancellation()
+        try storage.save(record)
+        return jobs
+    }
+
     /// Explicitly remove terminal metadata only, never queued or running work.
     public func pruneFinished() throws -> Int {
         let fd = try storage.lock(); defer { _ = close(fd) }

@@ -29,6 +29,27 @@ public enum LocalEvidenceBatch {
         }
     }
 
+    /// New submission without preallocated IDs. All rows are validated before
+    /// the queue changes; the caller receives the reserved IDs in input order.
+    public static func submit(_ data: Data, queue: LocalEvidenceQueue, workspace: URL,
+                              reserved: ([UUID]) throws -> Void,
+                              deliver: (UUID, LocalEvidenceTask.Result) throws -> Void) throws {
+        guard (1...maximumInputBytes).contains(data.count),
+              let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+              (1...LocalEvidenceQueue.capacity).contains(rows.count) else { throw Failure.invalidInput }
+        let inputs: [(LocalEvidenceTask.Mode, String)] = try rows.map { row in
+            guard Set(row.keys) == ["mode", "query"],
+                  let rawMode = row["mode"] as? String, let mode = LocalEvidenceTask.Mode(rawValue: rawMode),
+                  let query = row["query"] as? String else { throw Failure.invalidInput }
+            _ = try LocalWorkspaceSearch.validateQuery(query, mode: mode == .literal ? .literal : .allTerms)
+            return (mode, query)
+        }
+        let jobs = try queue.reserveBatch(count: inputs.count)
+        try reserved(jobs.map(\.id))
+        let requests = zip(jobs, inputs).map { Request(id: $0.0.id, mode: $0.1.0, query: $0.1.1) }
+        try run(requests, queue: queue, workspace: workspace, deliver: deliver)
+    }
+
     /// Each runNext rechecks the ID and policy under the existing lock. Stop
     /// on the first failure; earlier results stay delivered, later slots stay
     /// pending unless another authorized process changes them independently.

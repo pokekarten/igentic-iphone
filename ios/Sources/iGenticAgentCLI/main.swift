@@ -10,7 +10,7 @@ import Glibc
 // Output contains selected local evidence; use only in a private terminal.
 let args = Array(CommandLine.arguments.dropFirst())
 if args == ["--help"] {
-    print("Usage: iGenticAgentCLI report WORKSPACE literal|allTerms|adaptive QUERY\nCheckpoint: iGenticAgentCLI checkpoint STATE WORKSPACE literal|allTerms|adaptive QUERY\nStatus: iGenticAgentCLI status STATE\nRestart interrupted read with fresh input: iGenticAgentCLI restart STATE ID WORKSPACE literal|allTerms|adaptive QUERY\nQueue: iGenticAgentCLI queue-add|queue-list|queue-prune STATE\nRun first slot: iGenticAgentCLI queue-run STATE ID WORKSPACE literal|allTerms|adaptive QUERY\nRestart first slot: iGenticAgentCLI queue-restart STATE ID ATTEMPT WORKSPACE literal|allTerms|adaptive QUERY\nCancel abandoned checkpoint: iGenticAgentCLI cancel STATE ID\nCancel first queue slot: iGenticAgentCLI queue-cancel STATE ID [ATTEMPT]\nBatch: iGenticAgentCLI queue-batch STATE WORKSPACE (JSON array of id, mode, query on stdin; results as JSON lines)\nSTATE must be an existing owner-private directory. Local read-only evidence task. Use synthetic queries; command arguments and output may be visible to local processes or logs.")
+    print("Usage: iGenticAgentCLI report WORKSPACE literal|allTerms|adaptive QUERY\nCheckpoint: iGenticAgentCLI checkpoint STATE WORKSPACE literal|allTerms|adaptive QUERY\nStatus: iGenticAgentCLI status STATE\nRestart interrupted read with fresh input: iGenticAgentCLI restart STATE ID WORKSPACE literal|allTerms|adaptive QUERY\nQueue: iGenticAgentCLI queue-add|queue-list|queue-prune STATE\nRun first slot: iGenticAgentCLI queue-run STATE ID WORKSPACE literal|allTerms|adaptive QUERY\nRestart first slot: iGenticAgentCLI queue-restart STATE ID ATTEMPT WORKSPACE literal|allTerms|adaptive QUERY\nCancel abandoned checkpoint: iGenticAgentCLI cancel STATE ID\nCancel first queue slot: iGenticAgentCLI queue-cancel STATE ID [ATTEMPT]\nBatch: iGenticAgentCLI queue-batch STATE WORKSPACE (JSON array of id, mode, query on stdin; results as JSON lines)\nSubmit new batch: iGenticAgentCLI queue-submit STATE WORKSPACE (JSON array of mode, query on stdin; reserved IDs on stderr)\nSTATE must be an existing owner-private directory. Local read-only evidence task. Use synthetic queries; command arguments and output may be visible to local processes or logs.")
     exit(0)
 }
 func fail(_ message: String, code: Int32) -> Never {
@@ -58,7 +58,7 @@ if args.first == "cancel" || args.first == "queue-cancel" {
         exit(0)
     } catch { fail("Cancellation not completed.", code: 4) }
 }
-if args.first == "queue-batch" {
+if args.first == "queue-batch" || args.first == "queue-submit" {
     guard args.count == 3, !args[1].isEmpty, !args[2].isEmpty else {
         fail("Invalid arguments. See --help.", code: 2)
     }
@@ -75,8 +75,8 @@ if args.first == "queue-batch" {
             guard let chunk = try FileHandle.standardInput.read(upToCount: limit + 1 - data.count), !chunk.isEmpty else { break }
             data.append(chunk)
         }
-        let requests = try LocalEvidenceBatch.decode(data)
-        try LocalEvidenceBatch.run(requests, queue: .init(directory: state), workspace: root) { id, result in
+        let queue = LocalEvidenceQueue(directory: state)
+        let deliver: (UUID, LocalEvidenceTask.Result) throws -> Void = { id, result in
             var line = try JSONSerialization.data(withJSONObject: [
                 "id": id.uuidString, "report": result.report,
                 "modes": result.attemptedModes.map(\.rawValue), "included": result.includedLines,
@@ -84,6 +84,14 @@ if args.first == "queue-batch" {
             ], options: [.sortedKeys])
             line.append(10)
             try FileHandle.standardOutput.write(contentsOf: line)
+        }
+        if args[0] == "queue-submit" {
+            try LocalEvidenceBatch.submit(data, queue: queue, workspace: root, reserved: { ids in
+                let line = "reserved=" + ids.map(\.uuidString).joined(separator: ",") + "\n"
+                try FileHandle.standardError.write(contentsOf: Data(line.utf8))
+            }, deliver: deliver)
+        } else {
+            try LocalEvidenceBatch.run(LocalEvidenceBatch.decode(data), queue: queue, workspace: root, deliver: deliver)
         }
         exit(0)
     } catch { fail("Batch stopped. Earlier results may have been delivered; inspect queue status.", code: 4) }
