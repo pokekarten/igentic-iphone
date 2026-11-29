@@ -10,10 +10,18 @@ enum LocalWorkspaceSearch {
         let matchingLines: Int
     }
 
+    struct Report: Equatable, Sendable {
+        let text: String
+        let includedLines: Int
+        let matchingLines: Int
+    }
+
     static let maximumNotes = 64
     static let maximumQueryBytes = 128
     static let maximumNoteBytes = 8192
     static let maximumTerms = 8
+    static let maximumReportLines = 8
+    static let maximumReportLineBytes = 512
 
     /// The production path uses only app-owned, bounded workspace reads.
     static func search(query: String, mode: Mode = .literal, store: LocalWorkspaceStore) throws -> [Hit] {
@@ -23,6 +31,32 @@ enum LocalWorkspaceSearch {
 
     static func search(query: String, mode: Mode = .literal, list: () throws -> [String],
                        read: (String) throws -> String?) throws -> [Hit] {
+        try scan(query: query, mode: mode, list: list, read: read, collect: nil)
+    }
+
+    /// Explicit owner-requested evidence snapshot. Whole matching source lines,
+    /// with names and original line numbers; no model, write, or network.
+    static func report(query: String, mode: Mode = .literal, store: LocalWorkspaceStore) throws -> Report {
+        try report(query: query, mode: mode, list: { try store.searchNames() },
+                   read: { try store.read(name: $0) })
+    }
+
+    static func report(query: String, mode: Mode = .literal, list: () throws -> [String],
+                       read: (String) throws -> String?) throws -> Report {
+        var excerpts: [String] = []
+        let hits = try scan(query: query, mode: mode, list: list, read: read) { name, number, line in
+            guard excerpts.count < maximumReportLines, line.utf8.count <= maximumReportLineBytes else { return }
+            excerpts.append("[\(name):\(number)] \(line)")
+        }
+        let matched = hits.reduce(0) { $0 + $1.matchingLines }
+        let header = "Lokaler Belegauszug (Momentaufnahme, keine KI-Zusammenfassung)\nSuchtext: \(query.trimmingCharacters(in: .whitespacesAndNewlines)) (\(mode == .literal ? "Phrase" : "alle Wörter"))\nTreffer: \(hits.count) Notizen, \(matched) passende Zeilen; \(excerpts.count) enthalten.\nAusgelassen (Zeilen-/Größenlimit): \(matched - excerpts.count).\n"
+        return .init(text: header + excerpts.joined(separator: "\n"),
+                     includedLines: excerpts.count, matchingLines: matched)
+    }
+
+    private static func scan(query: String, mode: Mode, list: () throws -> [String],
+                             read: (String) throws -> String?,
+                             collect: ((String, Int, String) -> Void)?) throws -> [Hit] {
         guard query.utf8.count <= maximumQueryBytes,
               query.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else {
             throw Failure.invalidQuery
@@ -42,20 +76,24 @@ enum LocalWorkspaceSearch {
             guard let text = try read(name), text.utf8.count <= maximumNoteBytes else {
                 throw Failure.unavailableNote
             }
-            let lines = text.split(whereSeparator: \.isNewline)
-            if mode == .literal {
-                let count = lines.reduce(0) { total, line in
-                    total + (String(line).range(of: phrase, options: [.caseInsensitive], locale: locale) == nil ? 0 : 1)
-                }
-                if count > 0 { hits.append(.init(name: name, matchingLines: count)) }
-            } else {
-                var found = Set<String>()
-                var count = 0
-                for line in lines {
+            // Keep blank lines for source numbering, but never count them as matches.
+            let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            var found = Set<String>()
+            var matchedIndices: [Int] = []
+            for (index, line) in lines.enumerated() {
+                if mode == .literal {
+                    if String(line).range(of: phrase, options: [.caseInsensitive], locale: locale) != nil {
+                        matchedIndices.append(index)
+                    }
+                } else {
                     let matched = tokens(String(line)).intersection(terms)
-                    if !matched.isEmpty { count += 1; found.formUnion(matched) }
+                    if !matched.isEmpty { matchedIndices.append(index); found.formUnion(matched) }
                 }
-                if found == terms { hits.append(.init(name: name, matchingLines: count)) }
+            }
+            guard !matchedIndices.isEmpty, mode == .literal || found == terms else { continue }
+            hits.append(.init(name: name, matchingLines: matchedIndices.count))
+            if let collect {
+                for index in matchedIndices { collect(name, index + 1, String(lines[index])) }
             }
         }
         return mode == .literal ? hits : hits.sorted {

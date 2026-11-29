@@ -148,3 +148,56 @@ extension LocalWorkspaceSearchTests {
         }
     }
 }
+
+extension LocalWorkspaceSearchTests {
+    func testReportPreservesWholeLinesAndSourceNumbersWithoutReadingTwice() throws {
+        let notes = ["b": "Budget 42\nRaum Zeder", "a": "Raum Zeder\n\nBudget 17\nother", "c": "Budget only"]
+        var reads: [String] = []
+        let report = try LocalWorkspaceSearch.report(query: "budget zeder", mode: .allTerms,
+            list: { ["c", "b", "a"] }, read: { reads.append($0); return notes[$0] })
+        XCTAssertEqual(reads, ["a", "b", "c"])
+        XCTAssertEqual(report.includedLines, 4)
+        XCTAssertEqual(report.matchingLines, 4)
+        XCTAssertTrue(report.text.contains("Suchtext: budget zeder (alle Wörter)"))
+        XCTAssertTrue(report.text.hasSuffix("[a:1] Raum Zeder\n[a:3] Budget 17\n[b:1] Budget 42\n[b:2] Raum Zeder"))
+        XCTAssertFalse(report.text.contains("Budget only"))
+    }
+
+    func testReportBoundsAndDisclosesOmittedLines() throws {
+        let note = "x" + String(repeating: "ä", count: 256) + "\n" + Array(repeating: "x", count: 12).joined(separator: "\n")
+        let report = try LocalWorkspaceSearch.report(query: "x", list: { ["a"] }, read: { _ in note })
+        XCTAssertEqual(report.matchingLines, 13)
+        XCTAssertEqual(report.includedLines, 8)
+        XCTAssertTrue(report.text.contains("Ausgelassen (Zeilen-/Größenlimit): 5."))
+        XCTAssertTrue(report.text.contains("[a:2] x"))
+        XCTAssertFalse(report.text.contains("[a:1]"))
+        XCTAssertLessThanOrEqual(report.text.utf8.count, LocalWorkspaceStore.maximumTextBytes)
+    }
+
+    func testReportToOwnerApprovedNoteAcrossStoreInstances() throws {
+        try withWorkspace { store, dir in
+            try store.apply(try store.preview(name: "quelle", text: "Termin Freitag\nkein Treffer"), confirmedByOwner: true)
+            let report = try LocalWorkspaceSearch.report(query: "Termin", store: store)
+            XCTAssertEqual(try store.listNames(), ["quelle"])
+            let preview = try store.preview(name: "suchbericht", text: report.text)
+            XCTAssertThrowsError(try store.apply(preview, confirmedByOwner: false))
+            XCTAssertNil(try store.read(name: "suchbericht"))
+            try store.apply(preview, confirmedByOwner: true)
+            let reopened = LocalWorkspaceStore(directory: dir)
+            XCTAssertEqual(try reopened.read(name: "suchbericht"), report.text)
+            XCTAssertEqual(try reopened.read(name: "quelle"), "Termin Freitag\nkein Treffer")
+        }
+    }
+
+    func testReportRejectsInvalidScopeAndDoesNotReturnPartialEvidence() throws {
+        XCTAssertThrowsError(try LocalWorkspaceSearch.report(query: "x", list: { ["a", "b"] }, read: {
+            $0 == "a" ? "x" : nil
+        }))
+        let empty = try LocalWorkspaceSearch.report(query: "x", list: { ["a"] }, read: { _ in "no match" })
+        XCTAssertEqual(empty.includedLines, 0)
+        XCTAssertEqual(empty.matchingLines, 0)
+        XCTAssertThrowsError(try LocalWorkspaceSearch.report(query: "", list: {
+            XCTFail("invalid query must not read"); return []
+        }, read: { _ in nil }))
+    }
+}

@@ -12,6 +12,7 @@ public struct LocalWorkspaceView: View {
     @State private var searchMode: LocalWorkspaceSearch.Mode = .literal
     @State private var searchHits: [LocalWorkspaceSearch.Hit]?
     @State private var searchStatus: String?
+    @State private var report: LocalWorkspaceSearch.Report?
 
     public init() {}
 
@@ -26,7 +27,7 @@ public struct LocalWorkspaceView: View {
                 }
                 .accessibilityIdentifier("igentic-workspace-search-mode")
                 Button("Eigene Notizen durchsuchen") {
-                    searchHits = nil
+                    searchHits = nil; report = nil
                     do {
                         searchHits = try LocalWorkspaceSearch.search(query: query, mode: searchMode, store: store)
                         searchStatus = "Lokale Suche abgeschlossen."
@@ -45,7 +46,29 @@ public struct LocalWorkspaceView: View {
                         }
                     }
                 }
-                Text("Nur bereits gespeicherte iGentic-Notizen. Im Wortmodus müssen alle Suchwörter in derselben Notiz vorkommen; die Treffer werden nach Anzahl passender Zeilen sortiert. Treffer zeigen Dateinamen und Zeilenzahl; lade die gewünschte Notiz unten ausdrücklich. Keine KI, keine Cloud, kein automatisches Indexieren.")
+                Button("Lokalen Belegauszug erstellen") {
+                    searchHits = nil; report = nil
+                    do {
+                        report = try LocalWorkspaceSearch.report(query: query, mode: searchMode, store: store)
+                        searchStatus = "Belegauszug lokal erstellt; nichts gespeichert."
+                    } catch {
+                        searchStatus = "Belegauszug nicht erstellt. Prüfe Suchtext und Notizen."
+                    }
+                }
+                .accessibilityIdentifier("igentic-workspace-report-start")
+                if let report {
+                    Text(report.text).textSelection(.enabled)
+                        .accessibilityIdentifier("igentic-workspace-report-result")
+                    Button("Belegauszug in Notiz-Editor übernehmen (Entwurf ersetzen)") {
+                        preview = nil
+                        name = "suchbericht"
+                        draft = report.text
+                        feedback = "Belegauszug als Entwurf übernommen. Prüfe die Änderung vor dem Speichern."
+                    }
+                    .disabled(report.includedLines == 0)
+                    .accessibilityIdentifier("igentic-workspace-report-draft")
+                }
+                Text("Nur bereits gespeicherte iGentic-Notizen. Im Wortmodus müssen alle Suchwörter in derselben Notiz vorkommen; die Treffer werden nach Anzahl passender Zeilen sortiert. Die normale Suche zeigt nur Dateinamen und Zeilenzahl. Der ausdrücklich gestartete Belegauszug zeigt bis zu acht vollständige passende Zeilen (je höchstens 512 Bytes) mit Quellenangabe in Namens- und Zeilenreihenfolge. Keine KI, keine Cloud, kein automatisches Indexieren.")
                     .font(.footnote)
             }
             Section("Eigene Notiz") {
@@ -86,7 +109,7 @@ public struct LocalWorkspaceView: View {
                         do {
                             try store.apply(preview, confirmedByOwner: true)
                             feedback = "Nach ausdrücklichem Tippen lokal gespeichert."
-                            searchHits = nil; searchStatus = nil
+                            searchHits = nil; searchStatus = nil; report = nil
                         } catch {
                             feedback = "Nicht gespeichert: \(error.localizedDescription)"
                         }
@@ -101,8 +124,8 @@ public struct LocalWorkspaceView: View {
             }
         }
         .navigationTitle("Lokaler Arbeitsbereich")
-        .onChange(of: searchMode) { _, _ in searchHits = nil; searchStatus = nil }
-        .onChange(of: query) { _, _ in searchHits = nil; searchStatus = nil }
+        .onChange(of: searchMode) { _, _ in searchHits = nil; searchStatus = nil; report = nil }
+        .onChange(of: query) { _, _ in searchHits = nil; searchStatus = nil; report = nil }
         .onChange(of: name) { _, _ in preview = nil }
         .onChange(of: draft) { _, _ in preview = nil }
     }
