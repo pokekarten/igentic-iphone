@@ -341,9 +341,15 @@ public final class AgentLoopShortcutExchangeStore {
 
     public func clear() throws {
         try withExclusiveMutation {
-            if FileManager.default.fileExists(atPath: fileURL.path) {
-                try FileManager.default.removeItem(at: fileURL)
+            // Remove only the journal entry, never follow a link or recursively
+            // remove an unexpected directory. A missing entry is already clear.
+            #if canImport(Darwin) || canImport(Glibc)
+            guard unlink(fileURL.path) == 0 || errno == ENOENT else {
+                throw AgentLoopExchangeError.invalidStoredExchange
             }
+            #else
+            throw AgentLoopExchangeError.invalidStoredExchange
+            #endif
         }
     }
 

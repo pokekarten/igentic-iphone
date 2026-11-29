@@ -417,4 +417,35 @@ final class AgentLoopShortcutExchangeTests: XCTestCase {
             XCTAssertEqual(try reopened.snapshot()?.task, task)
         }
     }
+
+    func testOwnerClearRecoversDanglingJournalLink() async throws {
+        try await MainActor.run {
+            let (store, path) = Self.makeStore()
+            let directory = path.deletingLastPathComponent()
+            defer { try? FileManager.default.removeItem(at: directory) }
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let missing = directory.appendingPathComponent("missing.json")
+            try FileManager.default.createSymbolicLink(at: path, withDestinationURL: missing)
+            XCTAssertThrowsError(try store.snapshot())
+            try store.clear()
+            XCTAssertThrowsError(try FileManager.default.destinationOfSymbolicLink(atPath: path.path))
+            XCTAssertNil(try store.snapshot())
+            XCTAssertNoThrow(try store.begin(task: "Neuer Testauftrag"))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: missing.path))
+        }
+    }
+
+    func testOwnerClearDoesNotRecursivelyDeleteUnexpectedDirectory() async throws {
+        try await MainActor.run {
+            let (store, path) = Self.makeStore()
+            defer { try? FileManager.default.removeItem(at: path.deletingLastPathComponent()) }
+            try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
+            let canary = path.appendingPathComponent("keep.txt")
+            try Data("synthetic canary".utf8).write(to: canary)
+            XCTAssertThrowsError(try store.clear()) { error in
+                XCTAssertEqual(error as? AgentLoopExchangeError, .invalidStoredExchange)
+            }
+            XCTAssertEqual(try Data(contentsOf: canary), Data("synthetic canary".utf8))
+        }
+    }
 }
