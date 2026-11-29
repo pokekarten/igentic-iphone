@@ -76,12 +76,19 @@ final class LocalMixedTaskHistoryTests: XCTestCase {
             XCTAssertEqual($0 as? History.Failure, .full)
         }
         XCTAssertEqual(try history.snapshot(), before)
+        let removed = before[History.capacity / 2]
+        try history.remove(id: removed.id, confirmedByOwner: true)
+        let remaining = before.filter { $0.id != removed.id }
+        XCTAssertEqual(try History(directory: directory).snapshot(), remaining)
+        try history.append(extra.receipt, confirmedByOwner: true)
+        XCTAssertEqual(try history.snapshot(), remaining + [extra.receipt])
         let file = directory.appendingPathComponent("mixed-task-history.json")
         let bad = Data("{}".utf8)
         try bad.write(to: file)
         XCTAssertThrowsError(try history.snapshot())
         XCTAssertThrowsError(try history.append(extra.receipt, confirmedByOwner: true))
         XCTAssertThrowsError(try history.clear(confirmedByOwner: true))
+        XCTAssertThrowsError(try history.remove(id: extra.receipt.id, confirmedByOwner: true))
         XCTAssertEqual(try Data(contentsOf: file), bad)
     }
 }

@@ -11,7 +11,7 @@ import Glibc
 struct LocalMixedTaskHistory: Sendable {
     typealias Entry = LocalMixedReadPlan.Receipt
     static let capacity = 32
-    enum Failure: Error, Equatable { case confirmationRequired, denied, full, duplicate, invalid }
+    enum Failure: Error, Equatable { case confirmationRequired, denied, full, duplicate, missing, invalid }
     // Keep the generic record module-internal, like LocalEvidenceQueue.Record.
     // Apple Swift 6.4 emitted invalid external linkage for the private nested type.
     struct Record: LocalEvidenceStateRecord {
@@ -90,7 +90,7 @@ struct LocalMixedTaskHistory: Sendable {
             skippedNote: entries.filter { $0.skipped == .note }.count)
     }
 
-    /// No implicit retention or eviction. A full history requires explicit clear.
+    /// No implicit retention or eviction. A full history requires explicit removal or clear.
     func append(_ entry: Entry, confirmedByOwner: Bool) throws {
         try authorize(.execute, confirmedByOwner: confirmedByOwner)
         try Task.checkCancellation()
@@ -109,6 +109,20 @@ struct LocalMixedTaskHistory: Sendable {
         guard !record.entries.contains(where: { $0.id == entry.id }) else { throw Failure.duplicate }
         guard record.entries.count < Self.capacity else { throw Failure.full }
         record.entries.append(entry)
+        try Task.checkCancellation()
+        try storage.save(record)
+    }
+
+    /// Remove one exact retained receipt; stale IDs never remove another entry.
+    /// Logical removal only, with the same approval and storage checks as clear.
+    func remove(id: UUID, confirmedByOwner: Bool) throws {
+        try authorize(.destructive, confirmedByOwner: confirmedByOwner)
+        try Task.checkCancellation()
+        guard try exists() else { throw Failure.missing }
+        let fd = try storage.lock(); defer { _ = close(fd) }
+        var record = try load()
+        guard let index = record.entries.firstIndex(where: { $0.id == id }) else { throw Failure.missing }
+        record.entries.remove(at: index)
         try Task.checkCancellation()
         try storage.save(record)
     }

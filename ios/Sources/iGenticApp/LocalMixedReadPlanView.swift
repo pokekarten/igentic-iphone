@@ -16,6 +16,8 @@ struct LocalMixedReadPlanView: View {
     @State private var history: [LocalMixedReadPlan.Receipt] = []
     @State private var historyStatus = ""
     @State private var confirmClear = false
+    @State private var confirmRemove = false
+    @State private var pendingRemoval: UUID?
     @State private var status = "Noch kein Plan."
     @State private var job: Task<Void, Never>?
     @State private var generation = UUID()
@@ -75,6 +77,10 @@ struct LocalMixedReadPlanView: View {
                         Text(entry.completed.map(operationLabel).joined(separator: " → "))
                         if let skipped = entry.skipped { Text("Ausgelassen: \(operationLabel(skipped))").font(.caption) }
                         Text(entry.completedAt.formatted(date: .abbreviated, time: .shortened)).font(.caption)
+                        Button("Eintrag entfernen", role: .destructive) {
+                            pendingRemoval = entry.id; confirmRemove = true
+                        }
+                        .disabled(job != nil || scenePhase != .active)
                     }
                 }
                 Button("Verlauf leeren", role: .destructive) { confirmClear = true }
@@ -86,6 +92,10 @@ struct LocalMixedReadPlanView: View {
         .confirmationDialog("Gespeicherte Auftragsmetadaten leeren?", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("Verlauf leeren", role: .destructive) { clearHistory() }
             Button("Abbrechen", role: .cancel) { }
+        }
+        .confirmationDialog("Diesen gespeicherten Eintrag entfernen?", isPresented: $confirmRemove, titleVisibility: .visible, presenting: pendingRemoval) { id in
+            Button("Eintrag entfernen", role: .destructive) { removeHistoryEntry(id: id) }
+            Button("Abbrechen", role: .cancel) { pendingRemoval = nil }
         }
         .navigationTitle("Lokale Werkzeugplanung")
         .onChange(of: useHistory) { _, _ in invalidate() }
@@ -117,6 +127,17 @@ struct LocalMixedReadPlanView: View {
         } catch { history = []; historyStatus = "Verlauf nicht lesbar." }
     }
 
+    private func removeHistoryEntry(id: UUID) {
+        guard job == nil, scenePhase == .active, pendingRemoval == id,
+              history.contains(where: { $0.id == id }) else { return }
+        defer { pendingRemoval = nil; confirmRemove = false }
+        do {
+            try LocalMixedTaskHistory().remove(id: id, confirmedByOwner: true)
+            invalidate()
+            loadHistory()
+        } catch { historyStatus = "Eintrag nicht entfernt. Lade den Verlauf erneut." }
+    }
+
     private func clearHistory() {
         guard job == nil, scenePhase == .active else { return }
         do {
@@ -127,7 +148,7 @@ struct LocalMixedReadPlanView: View {
 
     private func invalidate() {
         generation = UUID(); job?.cancel(); plan = nil; reports = []; receipt = nil
-        history = []; historyStatus = ""; confirmClear = false
+        history = []; historyStatus = ""; confirmClear = false; confirmRemove = false; pendingRemoval = nil
         status = "Kein bestätigter Plan."
     }
 

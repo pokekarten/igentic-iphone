@@ -33,6 +33,15 @@ final class LocalMixedHistoryContextTests: XCTestCase {
         XCTAssertThrowsError(try Planner.execute(plan, workspace: notes, confirmedByOwner: false, elapsed: { 0 }))
         XCTAssertEqual(try Planner.execute(plan, workspace: notes, confirmedByOwner: true, elapsed: { 0 }).count, 2)
         XCTAssertEqual(try reopened.snapshot(), [full.receipt, early.receipt])
+        XCTAssertThrowsError(try reopened.remove(id: early.receipt.id, confirmedByOwner: false))
+        XCTAssertEqual(try reopened.snapshot(), [full.receipt, early.receipt])
+        try reopened.remove(id: early.receipt.id, confirmedByOwner: true)
+        XCTAssertEqual(try History(directory: directory).snapshot(), [full.receipt])
+        XCTAssertEqual(try reopened.planningSummary(), .init(retained: 1, searchOnly: 0, noteOnly: 0, searchThenNote: 1, noteThenSearch: 0, skippedSearch: 0, skippedNote: 0))
+        XCTAssertThrowsError(try reopened.remove(id: early.receipt.id, confirmedByOwner: true)) {
+            XCTAssertEqual($0 as? History.Failure, .missing)
+        }
+        XCTAssertEqual(try reopened.snapshot(), [full.receipt])
     }
 
     @MainActor
