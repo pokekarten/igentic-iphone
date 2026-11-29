@@ -6,7 +6,7 @@ import AgentCore
 public enum LocalEvidenceTask {
     public enum Mode: String, Sendable { case literal, allTerms }
     public enum Failure: Error, Equatable { case policyDenied, noEvidence, invalidResult }
-    public enum Step: String, Sendable { case authorize, retrieve, validate }
+    public enum Step: String, Codable, Sendable { case authorize, retrieve, validate }
 
     public struct Result: Sendable {
         public let report: String
@@ -20,6 +20,11 @@ public enum LocalEvidenceTask {
     public static let plan: [Step] = [.authorize, .retrieve, .validate]
 
     public static func run(query: String, mode: Mode, workspace: URL) throws -> Result {
+        try run(query: query, mode: mode, workspace: workspace, progress: { _ in })
+    }
+
+    static func run(query: String, mode: Mode, workspace: URL,
+                    progress: (Step) throws -> Void) throws -> Result {
         let store = LocalWorkspaceStore(directory: workspace, createDirectoryIfMissing: false)
         try Task.checkCancellation()
         let audit = AuditLog()
@@ -35,9 +40,11 @@ public enum LocalEvidenceTask {
             throw Failure.policyDenied
         }
         try Task.checkCancellation()
+        try progress(.authorize)
         let report = try LocalWorkspaceSearch.report(query: query,
             mode: mode == .literal ? .literal : .allTerms, store: store)
         try Task.checkCancellation()
+        try progress(.retrieve)
         guard report.includedLines > 0 else { throw Failure.noEvidence }
         guard report.includedLines <= report.matchingLines,
               report.text.utf8.count <= LocalWorkspaceStore.maximumTextBytes else { throw Failure.invalidResult }
@@ -51,6 +58,8 @@ public enum LocalEvidenceTask {
         audit.record(.init(type: release.isAllowed && !release.requiresApproval ? .policyDecision : .blocked,
             message: "Local evidence release policy checked.", dataSensitivity: classification.level))
         guard release.isAllowed, !release.requiresApproval else { throw Failure.policyDenied }
+        try Task.checkCancellation()
+        try progress(.validate)
         return .init(report: report.text, matchingLines: report.matchingLines,
             includedLines: report.includedLines, completed: plan, audit: audit.metadataSnapshot())
     }

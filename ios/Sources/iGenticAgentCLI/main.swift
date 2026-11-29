@@ -10,20 +10,49 @@ import Glibc
 // Output contains selected local evidence; use only in a private terminal.
 let args = Array(CommandLine.arguments.dropFirst())
 if args == ["--help"] {
-    print("Usage: iGenticAgentCLI report WORKSPACE literal|allTerms QUERY\nLocal read-only evidence task. Use synthetic queries; command arguments and output may be visible to local processes or logs.")
+    print("Usage: iGenticAgentCLI report WORKSPACE literal|allTerms QUERY\nCheckpoint: iGenticAgentCLI checkpoint STATE WORKSPACE literal|allTerms QUERY\nStatus: iGenticAgentCLI status STATE\nRestart interrupted read with fresh input: iGenticAgentCLI restart STATE ID WORKSPACE literal|allTerms QUERY\nSTATE must be an existing owner-private directory. Local read-only evidence task. Use synthetic queries; command arguments and output may be visible to local processes or logs.")
     exit(0)
 }
-guard args.count == 4, args[0] == "report", !args[1].isEmpty,
-      let mode = LocalEvidenceTask.Mode(rawValue: args[2]) else {
-    FileHandle.standardError.write(Data("Invalid arguments. See --help.\n".utf8)); exit(2)
+func fail(_ message: String, code: Int32) -> Never {
+    FileHandle.standardError.write(Data((message + "\n").utf8)); exit(code)
 }
-let root = URL(fileURLWithPath: args[1], isDirectory: true)
+if args.count == 2, args[0] == "status", !args[1].isEmpty {
+    do {
+        let journal = LocalEvidenceCheckpoint(directory: URL(fileURLWithPath: args[1], isDirectory: true))
+        if let record = try journal.snapshot() {
+            print("id=\(record.id.uuidString) status=\(record.status.rawValue) stages=\(record.stages.map(\.rawValue).joined(separator: ","))")
+        } else { print("status=empty") }
+        exit(0)
+    } catch { fail("Checkpoint unavailable.", code: 4) }
+}
+let taskArgs: [String]
+var checkpoint: LocalEvidenceCheckpoint?
+var restartID: UUID?
+if args.count == 4, args[0] == "report" {
+    taskArgs = Array(args.dropFirst())
+} else if args.count == 5, args[0] == "checkpoint", !args[1].isEmpty {
+    checkpoint = .init(directory: URL(fileURLWithPath: args[1], isDirectory: true))
+    taskArgs = Array(args.dropFirst(2))
+} else if args.count == 6, args[0] == "restart", !args[1].isEmpty, let id = UUID(uuidString: args[2]) {
+    checkpoint = .init(directory: URL(fileURLWithPath: args[1], isDirectory: true))
+    restartID = id
+    taskArgs = Array(args.dropFirst(3))
+} else { fail("Invalid arguments. See --help.", code: 2) }
+guard !taskArgs[0].isEmpty, let mode = LocalEvidenceTask.Mode(rawValue: taskArgs[1]) else {
+    fail("Invalid arguments. See --help.", code: 2)
+}
+let root = URL(fileURLWithPath: taskArgs[0], isDirectory: true)
 var directory: ObjCBool = false
 guard FileManager.default.fileExists(atPath: root.path, isDirectory: &directory), directory.boolValue else {
     FileHandle.standardError.write(Data("Workspace unavailable.\n".utf8)); exit(3)
 }
 do {
-    let result = try LocalEvidenceTask.run(query: args[3], mode: mode, workspace: root)
+    let result: LocalEvidenceTask.Result
+    if let checkpoint {
+        result = try checkpoint.run(query: taskArgs[2], mode: mode, workspace: root, restartID: restartID)
+    } else {
+        result = try LocalEvidenceTask.run(query: taskArgs[2], mode: mode, workspace: root)
+    }
     print(result.report)
     let steps = result.completed.map(\.rawValue).joined(separator: ",")
     FileHandle.standardError.write(Data("completed=\(steps) evidence=\(result.includedLines)/\(result.matchingLines)\n".utf8))
