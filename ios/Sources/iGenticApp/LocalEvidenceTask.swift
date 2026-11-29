@@ -4,7 +4,7 @@ import AgentCore
 /// Portable, bounded knowledge task. No model or remote execution authority.
 /// The host explicitly selects the workspace; the task never accepts file paths.
 public enum LocalEvidenceTask {
-    public enum Mode: String, Sendable { case literal, allTerms }
+    public enum Mode: String, Sendable { case literal, allTerms, adaptive }
     public enum Failure: Error, Equatable { case policyDenied, noEvidence, invalidResult }
     public enum Step: String, Codable, Sendable { case authorize, retrieve, validate }
 
@@ -14,6 +14,7 @@ public enum LocalEvidenceTask {
         public let includedLines: Int
         public let completed: [Step]
         public let audit: [AuditEventMetadata]
+        public let attemptedModes: [Mode]
     }
 
     /// Deterministic plan for this particular task, not a general LLM planner.
@@ -41,8 +42,15 @@ public enum LocalEvidenceTask {
         }
         try Task.checkCancellation()
         try progress(.authorize)
-        let report = try LocalWorkspaceSearch.report(query: query,
-            mode: mode == .literal ? .literal : .allTerms, store: store)
+        // Broaden only a genuine zero-match result with explicit opt-in.
+        var attemptedModes: [Mode] = [mode == .allTerms ? .allTerms : .literal]
+        var report = try LocalWorkspaceSearch.report(query: query,
+            mode: mode == .allTerms ? .allTerms : .literal, store: store)
+        if mode == .adaptive && report.matchingLines == 0 {
+            try Task.checkCancellation()
+            attemptedModes.append(.allTerms)
+            report = try LocalWorkspaceSearch.report(query: query, mode: .allTerms, store: store)
+        }
         try Task.checkCancellation()
         try progress(.retrieve)
         guard report.includedLines > 0 else { throw Failure.noEvidence }
@@ -61,6 +69,6 @@ public enum LocalEvidenceTask {
         try Task.checkCancellation()
         try progress(.validate)
         return .init(report: report.text, matchingLines: report.matchingLines,
-            includedLines: report.includedLines, completed: plan, audit: audit.metadataSnapshot())
+            includedLines: report.includedLines, completed: plan, audit: audit.metadataSnapshot(), attemptedModes: attemptedModes)
     }
 }
