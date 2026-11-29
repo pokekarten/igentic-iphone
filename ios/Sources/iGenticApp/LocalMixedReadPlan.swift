@@ -90,6 +90,34 @@ enum LocalMixedReadPlan {
         let decide: (String, Observation, Operation) async throws -> Continuation
     }
 
+    /// Bridge for a trusted local text generator. All replies pass the finite
+    /// wire grammar and the existing owner-scope/continuation validation.
+    @MainActor
+    static func textDecisionProvider(admitted: @escaping () -> Bool,
+                                     generate: @escaping (MixedDecisionWire.Request) async throws -> MixedDecisionWire.Reply) -> DecisionProvider {
+        .init(admitted: admitted, propose: { goal, query, note, summary in
+            let request = try MixedDecisionWire.plan(goal: goal, query: query, note: note, history: summary?.promptContext)
+            let reply = try await generate(request)
+            switch try MixedDecisionWire.decode(reply, for: request) {
+            case .search: return [.search]
+            case .note: return [.note]
+            case .searchThenNote: return [.search, .note]
+            case .noteThenSearch: return [.note, .search]
+            default: throw Failure.invalidProposal
+            }
+        }, decide: { goal, observation, next in
+            let request = try MixedDecisionWire.continuation(goal: goal,
+                completed: observation.operation == .search ? .search : .note,
+                included: observation.included, total: observation.total, next: next == .search ? .search : .note)
+            let reply = try await generate(request)
+            switch try MixedDecisionWire.decode(reply, for: request) {
+            case .finish: return .finish
+            case .proceed: return .proceed
+            default: throw Failure.invalidProposal
+            }
+        })
+    }
+
     struct QualifiedProvider {
         let candidate: OfflineModelRouter.Candidate
         let provider: DecisionProvider
