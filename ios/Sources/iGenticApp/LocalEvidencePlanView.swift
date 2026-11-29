@@ -2,7 +2,7 @@
 import SwiftUI
 import Foundation
 
-/// Foreground-only plan preview. No automatic execution or persistent data.
+/// Foreground-only plan preview. Report persistence requires separate owner review.
 struct LocalEvidencePlanView: View {
     @State private var objective = ""
     @State private var goalOnly = true
@@ -10,7 +10,10 @@ struct LocalEvidencePlanView: View {
     @State private var second = ""
     @State private var third = ""
     @State private var plan: LocalEvidenceModelPlan.Plan?
-    @State private var reports: [String] = []
+    @State private var reports: [LocalEvidenceTask.Result] = []
+    @State private var reportName = "arbeitsbericht"
+    @State private var reportPreview: LocalWorkspacePreview?
+    @State private var saveFeedback = ""
     @State private var feedback = "Noch kein Plan erstellt."
     @State private var job: Task<Void, Never>?
     @State private var generation = UUID()
@@ -52,11 +55,31 @@ struct LocalEvidencePlanView: View {
                 Text(feedback).font(.footnote)
                     .accessibilityIdentifier("igentic-evidence-plan-status")
                 ForEach(Array(reports.enumerated()), id: \.offset) { _, report in
-                    Text(report).textSelection(.enabled)
+                    Text(report.report).textSelection(.enabled)
+                }
+            }
+            if !reports.isEmpty {
+                Section("Arbeitsbericht als neue Notiz") {
+                    TextField("Name", text: $reportName)
+                        .accessibilityIdentifier("igentic-plan-report-name")
+                    Button("Berichtsvorschau erstellen") { prepareReport() }
+                        .accessibilityIdentifier("igentic-plan-report-preview")
+                        .disabled(job != nil || scenePhase != .active)
+                    if let reportPreview {
+                        Text(reportPreview.proposed).textSelection(.enabled)
+                        Button("Diesen Bericht lokal speichern") { saveReport(reportPreview) }
+                            .accessibilityIdentifier("igentic-plan-report-save")
+                            .disabled(job != nil || scenePhase != .active)
+                    }
+                    Text(saveFeedback).font(.footnote)
+                        .accessibilityIdentifier("igentic-plan-report-status")
+                    Text("Nur neue Notizen, maximal 8192 UTF-8-Bytes. Bei zu großem Bericht bleiben die einzelnen Suchberichte sichtbar; nichts wird abgeschnitten.")
+                        .font(.footnote)
                 }
             }
         }
         .navigationTitle("Lokaler KI-Arbeitsplan")
+        .onChange(of: reportName) { _, _ in reportPreview = nil; saveFeedback = "" }
         .onChange(of: goalOnly) { _, _ in invalidate() }
         .onChange(of: objective) { _, _ in invalidate() }
         .onChange(of: first) { _, _ in invalidate() }
@@ -67,7 +90,7 @@ struct LocalEvidencePlanView: View {
     }
 
     private func invalidate() {
-        generation = UUID(); job?.cancel(); plan = nil; reports = []
+        generation = UUID(); job?.cancel(); plan = nil; reports = []; reportPreview = nil; saveFeedback = ""
         feedback = "Kein bestätigter Arbeitsplan oder Bericht."
     }
 
@@ -75,7 +98,7 @@ struct LocalEvidencePlanView: View {
         guard job == nil, scenePhase == .active else { return }
         let token = UUID(), goal = objective, derive = goalOnly
         let queries = third.isEmpty ? [first, second] : [first, second, third]
-        generation = token; plan = nil; reports = []
+        generation = token; plan = nil; reports = []; reportPreview = nil; saveFeedback = ""
         feedback = "Lokale Planung läuft."
         job = Task { @MainActor in
             defer { job = nil }
@@ -95,10 +118,28 @@ struct LocalEvidencePlanView: View {
         }
     }
 
+    private func prepareReport() {
+        guard job == nil, scenePhase == .active else { return }
+        reportPreview = nil
+        do {
+            reportPreview = try LocalEvidenceReport.preview(reports, name: reportName, store: LocalWorkspaceStore())
+            saveFeedback = "Nur Vorschau; nichts gespeichert."
+        } catch { saveFeedback = "Keine Berichtsvorschau. Prüfe Größe, Datenschutz und freien Notiznamen." }
+    }
+
+    private func saveReport(_ reviewed: LocalWorkspacePreview) {
+        guard job == nil, scenePhase == .active, reportPreview == reviewed, reportName == reviewed.name else { return }
+        reportPreview = nil
+        do {
+            try LocalEvidenceReport.save(reviewed, store: LocalWorkspaceStore(), confirmedByOwner: true)
+            saveFeedback = "Arbeitsbericht lokal gespeichert."
+        } catch { saveFeedback = "Nicht gespeichert. Bitte erneut prüfen." }
+    }
+
     private func execute(_ reviewed: LocalEvidenceModelPlan.Plan) {
         guard job == nil, scenePhase == .active, plan == reviewed else { return }
         let token = UUID(), workspace = LocalWorkspaceStore.defaultDirectory()
-        generation = token; plan = nil; reports = []; feedback = "Lokale Ausführung läuft."
+        generation = token; plan = nil; reports = []; reportPreview = nil; saveFeedback = ""; feedback = "Lokale Ausführung läuft."
         job = Task { @MainActor in
             defer { job = nil }
             let worker = Task.detached(priority: .userInitiated) {
@@ -106,12 +147,12 @@ struct LocalEvidencePlanView: View {
                 return try LocalEvidenceModelPlan.execute(reviewed, workspace: workspace, confirmedByOwner: true, elapsed: {
                     let d = start.duration(to: .now).components
                     return Double(d.seconds) + Double(d.attoseconds) / 1e18
-                }).map(\.report)
+                })
             }
             do {
                 let output = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                 guard !Task.isCancelled, generation == token, scenePhase == .active else { return }
-                reports = output; feedback = "Alle Suchaufträge abgeschlossen. Nichts gespeichert."
+                reports = output; feedback = "Alle Suchaufträge abgeschlossen. Bericht separat speichern."
             } catch {
                 guard !Task.isCancelled, generation == token, scenePhase == .active else { return }
                 feedback = "Arbeitsplan nicht abgeschlossen. Keine Teilberichte ausgegeben."
