@@ -124,6 +124,29 @@ class AgentCLISmoke(unittest.TestCase):
         self.assertEqual(note.read_bytes(), source)
         self.assertEqual(list(restricted_workspace.iterdir()), [note])
 
+    def test_saved_report_verification(self):
+        source = self.workspace / "a.txt"
+        report = self.workspace / "bericht.txt"
+        snapshot = self.invoke("report", self.workspace, "literal", "Budget").stdout.rstrip("\n")
+        saved = ("Lokaler Arbeitsbericht (Quellen-Momentaufnahmen, keine KI-Zusammenfassung)\n\n"
+                 "Suchauftrag 1\n" + snapshot).encode("utf-8")
+        report.write_bytes(saved)
+        try:
+            self.assertEqual(self.invoke("verify-report", self.workspace, "bericht").stdout.strip(),
+                             "checked=1 unchanged=1 changedOrMissing=0")
+            source.write_bytes(b"Budget 99\nRaum Zeder\n")
+            self.assertEqual(self.invoke("verify-report", self.workspace, "bericht").stdout.strip(),
+                             "checked=1 unchanged=0 changedOrMissing=1")
+            source.unlink()
+            self.assertEqual(self.invoke("verify-report", self.workspace, "bericht").stdout.strip(),
+                             "checked=1 unchanged=0 changedOrMissing=1")
+            self.assertEqual(report.read_bytes(), saved)
+            report.write_bytes(saved.replace(b"[a:1]", b"[../a:1]"))
+            self.assertEqual(self.invoke("verify-report", self.workspace, "bericht", code=4).stdout, "")
+        finally:
+            source.write_bytes(self.note)
+            report.unlink()
+
     def test_owner_private_state_required(self):
         self.state.chmod(0o755)
         result = self.submit([{"mode": "literal", "query": "Budget"}], code=4)

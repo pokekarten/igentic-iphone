@@ -10,11 +10,19 @@ import Glibc
 // Output contains selected local evidence; use only in a private terminal.
 let args = Array(CommandLine.arguments.dropFirst())
 if args == ["--help"] {
-    print("Usage: iGenticAgentCLI report WORKSPACE literal|allTerms|adaptive QUERY\nCheckpoint: iGenticAgentCLI checkpoint STATE WORKSPACE literal|allTerms|adaptive QUERY\nStatus: iGenticAgentCLI status STATE\nRestart interrupted read with fresh input: iGenticAgentCLI restart STATE ID WORKSPACE literal|allTerms|adaptive QUERY\nQueue: iGenticAgentCLI queue-add|queue-list|queue-prune STATE\nRun first slot: iGenticAgentCLI queue-run STATE ID WORKSPACE literal|allTerms|adaptive QUERY\nRestart first slot: iGenticAgentCLI queue-restart STATE ID ATTEMPT WORKSPACE literal|allTerms|adaptive QUERY\nCancel abandoned checkpoint: iGenticAgentCLI cancel STATE ID\nCancel first queue slot: iGenticAgentCLI queue-cancel STATE ID [ATTEMPT]\nBatch: iGenticAgentCLI queue-batch STATE WORKSPACE (JSON array of id, mode, query on stdin; results as JSON lines)\nSubmit new batch: iGenticAgentCLI queue-submit STATE WORKSPACE (JSON array of mode, query on stdin; reserved IDs on stderr)\nNote overview: iGenticAgentCLI note-excerpt WORKSPACE NAME\nSTATE must be an existing owner-private directory. Local read-only evidence task. Use synthetic queries; command arguments and output may be visible to local processes or logs.")
+    print("Usage: iGenticAgentCLI report WORKSPACE literal|allTerms|adaptive QUERY\nCheckpoint: iGenticAgentCLI checkpoint STATE WORKSPACE literal|allTerms|adaptive QUERY\nStatus: iGenticAgentCLI status STATE\nRestart interrupted read with fresh input: iGenticAgentCLI restart STATE ID WORKSPACE literal|allTerms|adaptive QUERY\nQueue: iGenticAgentCLI queue-add|queue-list|queue-prune STATE\nRun first slot: iGenticAgentCLI queue-run STATE ID WORKSPACE literal|allTerms|adaptive QUERY\nRestart first slot: iGenticAgentCLI queue-restart STATE ID ATTEMPT WORKSPACE literal|allTerms|adaptive QUERY\nCancel abandoned checkpoint: iGenticAgentCLI cancel STATE ID\nCancel first queue slot: iGenticAgentCLI queue-cancel STATE ID [ATTEMPT]\nBatch: iGenticAgentCLI queue-batch STATE WORKSPACE (JSON array of id, mode, query on stdin; results as JSON lines)\nSubmit new batch: iGenticAgentCLI queue-submit STATE WORKSPACE (JSON array of mode, query on stdin; reserved IDs on stderr)\nNote overview: iGenticAgentCLI note-excerpt WORKSPACE NAME\nVerify saved report: iGenticAgentCLI verify-report WORKSPACE NAME (counts only; not authenticated provenance)\nSTATE must be an existing owner-private directory. Local read-only evidence task. Use synthetic queries; command arguments and output may be visible to local processes or logs.")
     exit(0)
 }
 func fail(_ message: String, code: Int32) -> Never {
     FileHandle.standardError.write(Data((message + "\n").utf8)); exit(code)
+}
+if args.first == "verify-report" {
+    guard args.count == 3, !args[1].isEmpty else { fail("Invalid arguments. See --help.", code: 2) }
+    do {
+        let result = try LocalEvidenceVerification.verifySaved(name: args[2], workspace: URL(fileURLWithPath: args[1], isDirectory: true))
+        print("checked=\(result.checked) unchanged=\(result.unchanged) changedOrMissing=\(result.changedOrMissing)")
+        exit(0)
+    } catch { fail("Saved report verification not completed. No result published.", code: 4) }
 }
 if args.first == "note-excerpt" {
     guard args.count == 3, !args[1].isEmpty else { fail("Invalid arguments. See --help.", code: 2) }
@@ -135,8 +143,8 @@ var directory: ObjCBool = false
 guard FileManager.default.fileExists(atPath: root.path, isDirectory: &directory), directory.boolValue else {
     FileHandle.standardError.write(Data("Workspace unavailable.\n".utf8)); exit(3)
 }
+let result: LocalEvidenceTask.Result
 do {
-    let result: LocalEvidenceTask.Result
     if let queue, let jobID {
         result = try queue.runNext(id: jobID, query: taskArgs[2], mode: mode, workspace: root, restartAttempt: restartID)
     } else if let checkpoint {
@@ -144,9 +152,15 @@ do {
     } else {
         result = try LocalEvidenceTask.run(query: taskArgs[2], mode: mode, workspace: root)
     }
-    print(result.report)
-    let steps = result.completed.map(\.rawValue).joined(separator: ",")
-    FileHandle.standardError.write(Data("completed=\(steps) evidence=\(result.includedLines)/\(result.matchingLines) modes=\(result.attemptedModes.map(\.rawValue).joined(separator: ","))\n".utf8))
 } catch {
-    FileHandle.standardError.write(Data("Local task not completed. No result published.\n".utf8)); exit(4)
+    fail("Local task not completed. No result published.", code: 4)
 }
+// Completion and delivery are separate: a persisted completed task must not
+// be replayed merely because stdout fails or delivers only part of its result.
+do {
+    try FileHandle.standardOutput.write(contentsOf: Data((result.report + "\n").utf8))
+} catch {
+    fail("Local task completed, but result delivery failed; output may be incomplete. Inspect persisted status before retrying.", code: 5)
+}
+let steps = result.completed.map(\.rawValue).joined(separator: ",")
+FileHandle.standardError.write(Data("completed=\(steps) evidence=\(result.includedLines)/\(result.matchingLines) modes=\(result.attemptedModes.map(\.rawValue).joined(separator: ","))\n".utf8))
