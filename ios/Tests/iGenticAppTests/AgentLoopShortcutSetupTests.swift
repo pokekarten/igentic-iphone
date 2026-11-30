@@ -75,6 +75,14 @@ final class AgentLoopShortcutSetupTests: XCTestCase {
         XCTAssertTrue(AgentLoopShortcutSetup.actions[4].contains("App öffnen"))
     }
 
+    func testStatusLoopSetupWiresTheSameExtractedTaskIDIntoEachAdvanceAction() {
+        let steps = AgentLoopShortcutSetup.statusLoopActions
+        XCTAssertTrue(steps[2].contains("jeder Aktion"))
+        XCTAssertTrue(steps[2].contains("Magic Variable"))
+        XCTAssertTrue(steps[2].contains("Wert für taskId in Wörterbuch abrufen"))
+        XCTAssertTrue(steps[5].contains("derselben taskId-Magic-Variable"))
+    }
+
     @MainActor
     func testLocalStageDoesNotClaimModelConnected() {
         let now = Date(timeIntervalSince1970: 1_700_000_000)

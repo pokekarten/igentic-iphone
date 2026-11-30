@@ -8,10 +8,10 @@ Die eigene iGentic-iPhone-App bietet zwei **zusätzliche** Systemaktionen als `A
 
 1. `Start` legt einen zufälligen, lokalen Auftrag mit maximal fünf Minuten Gültigkeit an. Das Ergebnis ist JSON mit `schema`, `taskId` und einem **festen, personenbezugsfreien** `prompt`.
 2. Kurzbefehle kann **nur das Feld `prompt`** an „Modell verwenden“ weitergeben: ChatGPT-Erweiterung, anderes Modell oder für Tests fester JSON-Text. Die ID ist lediglich Korrelation, keine Identität oder Freigabe.
-3. `Fortsetzen(taskId, modelReply)` prüft den rohen Modellvorschlag mit dem bestehenden `AgentLoopModelHandoff.review`. Erlaubt ist anfangs ausschließlich `{"action":"status.read"}`. Fremde Schlüssel, doppelte Schlüssel, falsche Reihenfolge und ein Modell-`approved` werden zurückgewiesen.
+3. `Fortsetzen(taskId, modelReply)` prüft den rohen Modellvorschlag mit dem bestehenden `AgentLoopModelHandoff.review`. In **jeder** „Fortsetzen“-Aktion muss der Parameter „Auftrags-ID“ dieselbe Magic Variable enthalten, die Kurzbefehle aus „Wert für `taskId` in Wörterbuch abrufen“ erzeugt; ein leeres Feld startet keinen gültigen Auftrag. Erlaubt ist anfangs ausschließlich `{"action":"status.read"}`. Fremde Schlüssel, doppelte Schlüssel, falsche Reihenfolge und ein Modell-`approved` werden zurückgewiesen.
 4. Nach PolicyEngine-`localOnly/read` schreibt iGentic **vor** der Statusabfrage einen `readAttempted`-Marker in `Application Support/iGentic/shortcuts-status-loop-v1.json`. Erst danach liest die eigene App Akku, Stromsparmodus und iOS-Version. Nach erfolgreicher Persistierung der Phase `awaitingFinish` liefert die App eine **lokale** Antwort inklusive Beobachtung an Kurzbefehle zurück.
 5. Der Eigentümer kann diese Beobachtung lokal anzeigen. **Nur sein selbst konfigurierter Kurzbefehl** kann sie an ein externes Modell weitergeben, wenn er diese bewusste Datenweitergabe wünscht. iGentic ruft selbst weder ChatGPT noch andere Anbieter auf.
-6. Zweite Runde: `{"action":"finish"}` an dieselbe `taskId` übergeben. Nur dadurch wird `finished` gespeichert; die Schlussantwort enthält keine Observation. Ohne Cloud-Modell lässt sich dieser Abschluss direkt mit festem JSON aus Kurzbefehle auslösen.
+6. Zweite Runde: `{"action":"finish"}` und erneut dieselbe `taskId`-Magic-Variable an die „Fortsetzen“-Aktion übergeben. Nur dadurch wird `finished` gespeichert; die Schlussantwort enthält keine Observation. Ohne Cloud-Modell lässt sich dieser Abschluss direkt mit festem JSON aus Kurzbefehle auslösen.
 
 ## Ergebnisvertrag
 
