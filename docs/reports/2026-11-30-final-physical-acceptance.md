@@ -32,6 +32,12 @@ content was created or changed.
 - No app data container was exported or copied. Only app-list/container
   accessibility metadata was read; all three installed app data stores remain
   untouched.
+- Read-only local backup inventory found no Finder/iOS device backup. No
+  encrypted external backup drive is attached.
+- No Expo/EAS credential directory, EAS CLI, or exported Expo signing package
+  was present in the checked standard locations. Xcode has four local
+  provisioning profiles, including one current profile matching the installed
+  iGentic app identity and one registered device.
 
 ## Evidence matrix
 
@@ -54,9 +60,9 @@ limited to the stated assertion; it does not transfer to a broader workflow.
 | MCP-02 | Plugin fixed-route smoke | Fresh own-app action and receipt | Physical backend, 16 tools; Discovery action and receipt verified; no private content returned | PASS | Limited to allowlisted diagnostics/discovery route |
 | MCP-03 | USB transport smoke | Independent process verification | Installed=true, process observed and independently checked; foreground and view navigation explicitly false | PASS | Process evidence only |
 | MCP-04 | Wi-Fi transport smoke | Active wireless route | Returned `requestedPhysicalTransportNotVerified` | BLOCKED | No active wireless tunnel; no cable or network setting changed |
-| APP-01 | Installed app identity | Candidate artifact correlated to installed app | Installed apps are iGentic build 1, Model Lab build 1, MLX Preview build 1. Clean candidate project defaults to `org.example.iGenticDiagnostics`; signed candidate used the existing local iGentic bundle/team settings, and bundle identity matched. Candidate source/build identity is not established on device | BLOCKED | Same-identity in-place installation is pending separate owner approval |
+| APP-01 | Installed app identity | Candidate artifact correlated to installed app | Installed apps are iGentic build 1, Model Lab build 1, MLX Preview build 1. Clean candidate project defaults to `org.example.iGenticDiagnostics`; signed candidate used the existing local iGentic bundle/team settings, and bundle identity matched. Candidate source/build identity is not established on device | BLOCKED | Owner conditionally approved in-place installation, but only after data backup is verified; none is available |
 | APP-02 | Unsigned native iPhoneOS build | Candidate compiles for device SDK | `xcodebuild ... -sdk iphoneos ... CODE_SIGNING_ALLOWED=NO build` succeeded; executable SHA-256 `2f1224b2a239e736b0c9d065ea6db04bf74ce854e6867cb73151d39f8e78f2de` | PASS | Unsigned artifact was not installed; hash is not a signed device-build identity |
-| APP-04 | Signed same-identity candidate preparation | Exact source builds with matching app identity and valid development signing | Source `55e4a8a91de62e2a58cf7122a578a1572f64904e` (tree `286f871d41575a925829971ce1abe860696599a2`); its product code is unchanged from `3b8b1a5`. Xcode automatic signing built an arm64 iPhoneOS app; strict codesign verification passed; embedded profile was unexpired and matched the signed team and app bundle identity. Signed executable SHA-256: `a4f554d3049b48538ede207b196fbeb010bfda49527bf32a97e4904c707deb5a` | PASS | Artifact is prepared locally only; it has not been installed |
+| APP-04 | Signed same-identity candidate preparation | Exact source builds with matching app identity and valid development signing | Source `55e4a8a91de62e2a58cf7122a578a1572f64904e` (tree `286f871d41575a925829971ce1abe860696599a2`); its product code is unchanged from `3b8b1a5`. Xcode automatic signing built an arm64 iPhoneOS app; strict codesign verification passed; embedded and Xcode-local matching profiles were unexpired and matched the signed team and app bundle identity. Signed executable SHA-256: `a4f554d3049b48538ede207b196fbeb010bfda49527bf32a97e4904c707deb5a` | PASS | Artifact is prepared locally only; it has not been installed |
 | APP-05 | Signed candidate installed on phone | Installed build correlates to signed candidate | Not installed; no device data was changed | NOT_TESTED | Requires separate owner approval after the requested data backup/recovery review |
 | APP-03 | Candidate physical app UI | Exercise screens, restart, foreground/background, offline | No candidate build installed and no general device UI control session was available | NOT_TESTED | Computer Use iPhone Mirroring is unavailable in this run; current diagnostics bridge only supports fixed own-app routes |
 | SIM-01 | Integrated isolated local simulator suite | UI/AppIntent simulator tests complete | Local integrated run ended with CoreSimulator `NSMachErrorDomain Code=-308` (“server died”); no app assertion failure was established | BLOCKED | Local simulator service failure |
@@ -119,12 +125,15 @@ therefore remains open.
 
 1. Locate or attach the V5 archive, or provide a GitHub Actions artifact/run
    containing it; verify its SHA-256 before extraction and testing.
-2. Obtain explicit owner authorization to export the three app data containers
-   to two private independent copies, connect a suitable external backup drive,
-   and validate the safe subset/recovery limits before any migration.
-3. Present the signed artifact details and obtain separate owner approval for
-   an in-place update. Then install only the existing iGentic bundle, verify the
-   app starts, and record its executable digest privately.
+2. The owner selected metadata-only inventory and did not authorize app
+   container export. No local device backup was found. To satisfy the required
+   backup condition, obtain a private external drive and renewed explicit
+   authorization for two independent copies, or provide an existing verified
+   restorable backup. The owner's separate in-place installation approval is
+   conditional on this verification; do not install before it.
+3. After the backup condition is satisfied, install only the existing iGentic
+   bundle using the signed artifact, verify the app starts, and record its
+   executable digest privately.
 4. Run and independently verify the local Status Loop, Siri and ChatGPT paths
    separately, with fresh task correlation and no private text in GitHub.
 5. Perform the reminder cancel test first. Only after showing the exact
