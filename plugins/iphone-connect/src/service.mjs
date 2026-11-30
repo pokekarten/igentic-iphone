@@ -116,14 +116,21 @@ export class PhoneService {
   async open(id) {
     return this.within(id, async s => this.record(s, await this.backend.open(s.controller.signal)));
   }
+  observationAge(s, observationId) {
+    const o = s.observation;
+    const age = o ? this.now() - o.at : NaN;
+    if (!o || o.observationId !== observationId || !Number.isFinite(age)
+        || age < 0 || age > this.observationMs)
+      throw new PluginError('staleObservation');
+    return age;
+  }
   prepare(id, observationId, action) {
     const s = this.session(id);
     if (s.busy) throw new PluginError('sessionBusy');
     if (s.uncertain) throw new PluginError('reconciliationRequired');
     if (action !== 'open-discovery') throw new PluginError('unsupportedAction');
     const o = s.observation;
-    if (!o || o.observationId !== observationId || this.now() - o.at > this.observationMs)
-      throw new PluginError('staleObservation');
+    this.observationAge(s, observationId);
     if (!o.markers.includes('Open local discovery')) throw new PluginError('navigationTargetUnavailable');
     const proposalId = randomUUID();
     s.proposal = { proposalId, action, observationId, fingerprint: o.fingerprint, consumed: false };
@@ -135,11 +142,12 @@ export class PhoneService {
       const p = s.proposal;
       if (!p || p.proposalId !== proposalId || p.consumed) throw new PluginError('invalidProposal');
       if (s.uncertain) throw new PluginError('reconciliationRequired');
-      if (this.now() - s.observation.at > this.observationMs) throw new PluginError('staleObservation');
+      const ageBeforeRead = this.observationAge(s, p.observationId);
       const signal = s.controller.signal;
       const current = await this.backend.observe(signal);
       this.session(id);
       if (signal.aborted) throw new PluginError('cancelled');
+      if (this.observationAge(s, p.observationId) < ageBeforeRead) throw new PluginError('staleObservation');
       if (fingerprint(current) !== p.fingerprint) throw new PluginError('screenChanged');
       p.consumed = true;
       const record = { proposalId, status: 'unknownOutcome', backend: this.backend.kind };
