@@ -2,6 +2,9 @@
 """Guard against dispatching repository code with ambient workflow privileges."""
 from __future__ import annotations
 
+import os
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -32,6 +35,50 @@ class UntrustedWorkflowDispatchTests(unittest.TestCase):
         self.assertIn('test "$(git rev-parse FETCH_HEAD)" = "${GITHUB_SHA}"', text)
         self.assertNotIn("github.event.pull_request.number", text)
         self.assertNotIn('pull/${PR_NUMBER}/merge', text)
+
+    def run_checkout_fixture(self, relative: str, scenario: str, event: str) -> tuple[int, bool]:
+        text = (ROOT / relative).read_text(encoding="utf-8")
+        checkout = text.split("        run: |\n", 1)[1].split("\n      - name:", 1)[0]
+        checkout = "\n".join(line[10:] for line in checkout.splitlines())
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git = root / "git"
+            git.write_text('''#!/bin/bash
+set -eu
+case "$1" in
+  fetch)
+    if [[ "$*" == *"$GITHUB_SHA"* && "$SCENARIO" == unavailable ]]; then exit 1; fi
+    ;;
+  rev-parse)
+    if [[ "$SCENARIO" == wrong ]]; then printf '%040d\\n' 1; else echo "$GITHUB_SHA"; fi
+    ;;
+  checkout) touch "$CHECKOUT_MARKER" ;;
+esac
+''', encoding="utf-8")
+            git.chmod(0o755)
+            marker = root / "checkout"
+            env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}",
+                       GITHUB_SHA="a" * 40, GITHUB_REPOSITORY="example/repo",
+                       GITHUB_EVENT_NAME=event, GITHUB_REF_NAME="main", PR_NUMBER="123",
+                       GITHUB_WORKSPACE=tmp, SCENARIO=scenario, CHECKOUT_MARKER=str(marker))
+            result = subprocess.run(["bash", "-c", checkout], cwd=tmp, env=env,
+                                    capture_output=True, text=True, timeout=10)
+            return result.returncode, marker.exists()
+
+    def test_exact_checkout_rejects_missing_or_wrong_revision(self) -> None:
+        for path, event in ((".github/workflows/swift.yml", "push"),
+                            (".github/workflows/workflow-lint.yml", "pull_request")):
+            for scenario in ("unavailable", "wrong"):
+                with self.subTest(path=path, scenario=scenario):
+                    code, checked_out = self.run_checkout_fixture(path, scenario, event)
+                    self.assertNotEqual(code, 0)
+                    self.assertFalse(checked_out)
+
+    def test_exact_checkout_accepts_matching_revision(self) -> None:
+        for path, event in ((".github/workflows/swift.yml", "push"),
+                            (".github/workflows/workflow-lint.yml", "pull_request")):
+            with self.subTest(path=path):
+                self.assertEqual(self.run_checkout_fixture(path, "exact", event), (0, True))
 
     def test_offline_source_artifact_is_same_repository_pull_request_only(self) -> None:
         text = (ROOT / ".github/workflows/repo-audit.yml").read_text(encoding="utf-8")
