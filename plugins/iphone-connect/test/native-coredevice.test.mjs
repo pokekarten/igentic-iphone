@@ -223,3 +223,49 @@ test('Shortcut lookup reads the app journal through the native backend', async (
   });
   assert.equal(source, 'Library/Application Support/iGentic/shortcuts-status-loop-v1.json');
 });
+
+test('failed replacement launch invalidates the previous view receipt', async () => {
+  const cfg = { deviceId: '1'.repeat(24), bundleId: 'org.example.iGenticDiagnostics', policyPath: process.execPath };
+  const native = new NativeCoreDeviceBackend(cfg);
+  native.policy = async () => {};
+  native.core = async () => '';
+  native.receipt = async ({ action, nonce }) => verifiedNativeReceipt(receipt(action, nonce), { action, nonce });
+  await native.open();
+  assert.ok((await native.observe()).markers.includes('Open local discovery'));
+  native.core = async () => { throw new Error('launch failed after possible restart'); };
+  await assert.rejects(native.discovery(), /launch failed/);
+  await assert.rejects(native.observe(), /nativeStateUnknown/);
+  await assert.rejects(native.discovery(), /nativeStateUnknown/);
+});
+
+test('process-only launch cannot preserve a previous view receipt', async () => {
+  const cfg = { deviceId: '1'.repeat(24), bundleId: 'org.example.iGenticDiagnostics', policyPath: process.execPath };
+  const native = new NativeCoreDeviceBackend(cfg);
+  native.policy = async () => {};
+  native.core = async () => '';
+  native.receipt = async ({ action, nonce }) => verifiedNativeReceipt(receipt(action, nonce), { action, nonce });
+  await native.open();
+  native.core = async args => {
+    await writeFile(args[args.indexOf('--json-output') + 1], JSON.stringify({
+      info: { outcome: 'success' }, result: { process: { processIdentifier: 1 } }
+    }));
+  };
+  native.appStatus = async () => ({ installed: true, processRunning: true, connectionPath: 'usb-coredevice' });
+  assert.equal((await native.launchOwnApp()).viewNavigation, 'not-verified');
+  await assert.rejects(native.observe(), /nativeStateUnknown/);
+  await assert.rejects(native.discovery(), /nativeStateUnknown/);
+});
+
+test('cancelled launch cannot cache a late view receipt', async () => {
+  const cfg = { deviceId: '1'.repeat(24), bundleId: 'org.example.iGenticDiagnostics', policyPath: process.execPath };
+  const native = new NativeCoreDeviceBackend(cfg);
+  const controller = new AbortController();
+  native.policy = async () => {};
+  native.core = async () => '';
+  native.receipt = async ({ action, nonce }) => {
+    controller.abort();
+    return verifiedNativeReceipt(receipt(action, nonce), { action, nonce });
+  };
+  await assert.rejects(native.open(controller.signal), /cancelled/);
+  await assert.rejects(native.observe(), /nativeStateUnknown/);
+});

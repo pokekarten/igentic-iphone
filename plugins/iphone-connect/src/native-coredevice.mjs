@@ -156,6 +156,9 @@ export class NativeCoreDeviceBackend extends MobileBackend {
   // builds without the nonce receipt bridge. Does not claim view navigation.
   async launchOwnApp(signal) {
     await this.policy('open-diagnostics', signal);
+    // A process launch may change the view, even when it fails.
+    this.last = null;
+    if (signal?.aborted) throw new PluginError('cancelled');
     const directory = await mkdtemp(join(tmpdir(), 'igentic-own-app-launch-'));
     try {
       const path = join(directory, 'launch.json');
@@ -167,6 +170,7 @@ export class NativeCoreDeviceBackend extends MobileBackend {
         throw new PluginError('nativeProcessUnverified');
       // Observe the fixed app identity independently AFTER launch.
       const status = await this.appStatus(signal);
+      if (signal?.aborted) throw new PluginError('cancelled');
       if (status.installed !== true || status.processRunning !== true)
         throw new PluginError('nativeProcessUnverified');
       return {
@@ -183,6 +187,10 @@ export class NativeCoreDeviceBackend extends MobileBackend {
   async launch(action, signal) {
     if (!Object.hasOwn(VIEWS, action)) throw new PluginError('unsupportedAction');
     await this.policy(action, signal);
+    // Retire the prior receipt before dispatch: the launch may have changed
+    // the view even if CoreDevice fails or the new receipt never arrives.
+    this.last = null;
+    if (signal?.aborted) throw new PluginError('cancelled');
     // A process-launch success is not a navigation receipt. Require a new
     // per-launch UUID in the sandboxed SwiftUI view's own receipt file.
     const nonce = randomUUID();
@@ -192,6 +200,7 @@ export class NativeCoreDeviceBackend extends MobileBackend {
       signal, this.launchTimeout);
     let observation;
     for (let i = 0; i < 4; i++) {
+      if (signal?.aborted) throw new PluginError('cancelled');
       try {
         observation = await this.receipt({ action, nonce }, signal);
         break;
@@ -201,6 +210,7 @@ export class NativeCoreDeviceBackend extends MobileBackend {
         await new Promise(resolve => setTimeout(resolve, 400));
       }
     }
+    if (signal?.aborted) throw new PluginError('cancelled');
     this.last = { action, nonce };
     return observation;
   }
