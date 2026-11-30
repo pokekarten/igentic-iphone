@@ -283,3 +283,64 @@ therefore remains open.
    retain the hosted simulator pass as simulator-only evidence.
 7. Obtain an independent Security review and complete the separately tracked
    main-branch and release governance gates before owner merge review.
+
+## Physical follow-up — 2026-12-01
+
+This addendum supersedes the earlier *Next required steps* for the narrow
+same-identity update and records a separate physical run. It does not change
+the historical 2026-11-30 observations above.
+
+### Tested candidate and device result
+
+- Product source: `bb810a133d383c5f9156f82e64301e871eec9855`; tree
+  `5e39e4f6b0703693d21dc2d58551841b0ab08943`. The PR documentation head at
+  the time of this follow-up was `5dacf38ae7d83fdaeab6b2855707c7dd1582f974`.
+- The already prepared signed ARM64 primary build 2 was rechecked locally.
+  Strict code-signature verification passed; the embedded development profile
+  was unexpired and matched the app bundle identifier and signing team. The
+  executable SHA-256 was
+  `ae10b9f4849d6b4d80126447d329d5420c78212f15e59f4797e2c4c9a533301f`.
+- The owner explicitly authorized the ordinary same-identity in-place update
+  without a comprehensive backup prerequisite. Build 2 was installed over the
+  existing iGentic app and launched. CoreDevice then reported bundle version
+  2 and independently observed the app process. No app-container export,
+  backup, deletion, or change to Model Lab or MLX Preview was performed.
+- Physical plugin checks after installation: `npm run doctor` found the USB
+  CoreDevice route; `npm run smoke` returned `backend=physical`, 16 tools,
+  verified fixed Diagnostics/Discovery action and receipt, and no private
+  content; `npm run smoke:usb` independently observed the iGentic process.
+  The USB process-only result explicitly did not verify foreground state or
+  view navigation. The `iphone_*` UI session attempt returned `backendFailed`
+  and was stopped without retry. MobileCLI screen/accessibility tools were
+  unavailable because their on-device agent is not installed; no extra app was
+  installed to provide it.
+
+### Current acceptance matrix
+
+| Test | Status | Evidence / limit |
+|---|---|---|
+| Exact product source | PASS | `bb810a1…`; expected tree matched |
+| Signed primary build 2 | PASS | ARM64; strict signature and profile identity/validity checks; executable hash above |
+| In-place install | PASS | Existing iGentic bundle updated to version 2; Model Lab and Preview remain version 1 |
+| App process launch | PASS | CoreDevice launch plus independent process observation |
+| Fixed physical Diagnostics/Discovery route | PASS | Physical MCP smoke action and fresh app-owned receipt; no private content returned |
+| General visual/accessibility UI, restart and settings retention | NOT_TESTED | No screenshot/accessibility session; no app-container inspection was authorized |
+| Featured App Shortcut build metadata | FAIL | Swift constant metadata contains `iGenticDiagnosticsShortcuts` and its phrases; `IGENTIC_LOCAL_MLX_PRIMARY` is active and the Preview flag is absent. However, the local signed Debug app has no `Metadata.appintents/extract.actionsdata`, and Xcode's training step reported “No AppShortcuts found - Skipping.” This is a local metadata extraction failure, not proof that physical Shortcuts discovery failed. The Debug executable is a small stub while app code is in `.debug.dylib`; that is a plausible cause, not yet proven. |
+| Physical Shortcuts/Siri dispatch | NOT_TESTED | Requires actual system discovery/invocation; the fixed MCP route is not an App Intent test |
+| Foundation Models, Qwen/MLX inference, ChatGPT return, reminder draft/write, full Agent Loop | NOT_TESTED | No model or system write was run; no reminder was created |
+| Backup/restore | NOT_TESTED | No backup or export was performed; this is not a prerequisite to the already authorized ordinary update |
+
+### Next focused work
+
+1. Investigate App Intents metadata extraction on the signed Debug artifact. Do
+   not infer discovery success from compiled Swift constants; compare a focused
+   build configuration that places the app code in the main executable, then
+   inspect generated metadata before another device update.
+2. Continue non-writing local tests and model inventory. Physical Shortcuts,
+   Siri, model selection/inference and visual UI checks need owner interaction
+   on the iPhone where the available supported tools require it.
+3. Keep MLX Preview and Model Lab installed. Do not write a reminder without
+   the exact draft, destination and separate owner approval.
+4. The live PR documentation head was `5dacf38…`; its Simulator and Swift
+   CodeQL checks were still running when this addendum was prepared. Recheck
+   their final state before reporting CI completion. No merge was performed.
