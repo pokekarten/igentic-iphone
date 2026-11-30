@@ -89,7 +89,7 @@ public struct AgentHomePrototypeView: View {
                         Text(proposal.title).font(.headline)
                         Text(proposal.explanation).font(.subheadline)
                         if proposal.canOpenOwnedScreen {
-                            destinationLink(for: proposal.destination)
+                            destinationLink(for: proposal.destination, instruction: submitted)
                         } else {
                             Label("Keine freigegebene iPhone-Aktion", systemImage: "lock.shield")
                                 .font(.caption).foregroundStyle(.secondary)
@@ -432,13 +432,18 @@ public struct AgentHomePrototypeView: View {
     }
 
     @ViewBuilder
-    private func destinationLink(for destination: AgentHomeDestination) -> some View {
+    private func destinationLink(
+        for destination: AgentHomeDestination,
+        instruction: String
+    ) -> some View {
         switch destination {
         case .offlineTools:
             NavigationLink("Werkzeug öffnen") { OfflineToolsView() }
         case .reminderDraft:
             #if canImport(EventKit)
-            NavigationLink("Entwurf öffnen") { CreateReminderTaskView() }
+            NavigationLink("Entwurf öffnen") {
+                CreateReminderTaskView(initialInstruction: instruction)
+            }
             #else
             Text("Erinnerungen sind hier nicht verfügbar.")
             #endif

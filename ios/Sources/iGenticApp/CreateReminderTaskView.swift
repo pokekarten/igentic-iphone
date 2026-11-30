@@ -11,7 +11,7 @@ private struct ReminderReviewItem: Identifiable {
 public struct CreateReminderTaskView: View {
     @State private var workflow = ReminderCreationWorkflow(backend: EventKitReminderStore())
     @State private var proposalService = ReminderDraftProposalService()
-    @State private var instruction = ""
+    @State private var instruction: String
     @State private var title = ""
     @State private var due = Date().addingTimeInterval(24 * 60 * 60)
     @State private var allowSyncedStore = false
@@ -26,7 +26,9 @@ public struct CreateReminderTaskView: View {
     @Environment(\.scenePhase) private var scenePhase
     private let timeZoneIdentifier = TimeZone.current.identifier
 
-    public init() {}
+    public init(initialInstruction: String = "") {
+        _instruction = State(initialValue: initialInstruction)
+    }
 
     private var terminalOrBusy: Bool {
         phase == .executing || phase == .verified || phase == .uncertain || requestingPermission || generatingProposal

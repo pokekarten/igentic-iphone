@@ -32,6 +32,15 @@ final class AgentHomeCommandRouterTests: XCTestCase {
         XCTAssertTrue(p.explanation.contains("Freigabe"))
     }
 
+    func testRequestedReminderTaskRoutesToTheReviewableDraft() {
+        let request = "Erstelle eine Erinnerung für morgen um 9 Uhr."
+        let preview = AgentHomeCommandRouter.previewForDisplay(request)
+        XCTAssertEqual(preview.displayText, request)
+        XCTAssertEqual(preview.proposal.destination, .reminderDraft)
+        XCTAssertTrue(preview.proposal.canOpenOwnedScreen)
+        XCTAssertTrue(preview.proposal.explanation.contains("separater Freigabe"))
+    }
+
     func testExistingOfflineFunctionsAreDiscoverable() {
         XCTAssertEqual(AgentHomeCommandRouter.preview("Offline Textentwurf").destination, .offlineTools)
         XCTAssertEqual(AgentHomeCommandRouter.preview("Bildtext OCR").destination, .offlineTools)
