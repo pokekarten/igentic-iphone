@@ -38,9 +38,12 @@ def render_project(text, *, primary=False):
     if primary:
         # Preserve the base identity and plist. The owner supplies the installed
         # bundle identifier and signing configuration privately at build time.
+        # Xcode 27.2 did not emit App Shortcut metadata when app code lived only
+        # in the Debug dylib; keep this generated app target's code in the main
+        # executable so the App Intents extractor can package its provider.
         changes += [
             ('PRODUCT_BUNDLE_IDENTIFIER = org.example.iGenticDiagnostics;',
-             'PRODUCT_BUNDLE_IDENTIFIER = org.example.iGenticDiagnostics;\n\t\t\t\tSWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) IGENTIC_LOCAL_MLX_PRIMARY";', 2),
+             'PRODUCT_BUNDLE_IDENTIFIER = org.example.iGenticDiagnostics;\n\t\t\t\tENABLE_DEBUG_DYLIB = NO;\n\t\t\t\tSWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) IGENTIC_LOCAL_MLX_PRIMARY";', 2),
         ]
     else:
         changes += [

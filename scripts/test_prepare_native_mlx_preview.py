@@ -58,6 +58,7 @@ class NativeMLXPreviewTests(unittest.TestCase):
             self.assertEqual((base.read_bytes(), info.read_bytes()), original)
             generated = (output / "project.pbxproj").read_text()
             self.assertEqual(generated.count("IGENTIC_LOCAL_MLX_PRIMARY"), 2)
+            self.assertEqual(generated.count("ENABLE_DEBUG_DYLIB = NO;"), 2)
             self.assertNotIn("IGENTIC_LOCAL_MLX_PREVIEW", generated)
             self.assertEqual(generated.count("PRODUCT_BUNDLE_IDENTIFIER = org.example.iGenticDiagnostics;"), 2)
             self.assertEqual(generated.count("PRODUCT_BUNDLE_IDENTIFIER = org.example.iGenticDiagnosticsUITests;"), 2)

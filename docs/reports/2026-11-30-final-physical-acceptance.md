@@ -350,3 +350,48 @@ the historical 2026-11-30 observations above.
 4. The live PR documentation head was `5dacf38…`; its Simulator and Swift
    CodeQL checks were still running when this addendum was prepared. Recheck
    their final state before reporting CI completion. No merge was performed.
+
+## Primary build 3 follow-up — 2026-12-01
+
+This is the current installed candidate and supersedes the build-2 App
+Shortcut metadata failure above. Product app sources remain at
+`bb810a133d383c5f9156f82e64301e871eec9855` with tree
+`5e39e4f6b0703693d21dc2d58551841b0ab08943`.
+
+- A focused ARM64 signed build used `ENABLE_DEBUG_DYLIB=NO` for the generated
+  primary target. This keeps the app code in the main executable for Xcode's
+  App Intents metadata extraction. The local build generated
+  `Metadata.appintents/extract.actionsdata`, `root.ssu.yaml` and NLU files.
+  Strict code-signature verification passed; the profile was unexpired and
+  matched the same app identity/team and the connected device. Build number is
+  3; executable SHA-256:
+  `87cfe2ed422649ec36704991d8a3c5f84744958cff1127b3babe2c5d3d7c1229`.
+- The shortcut metadata factory's read-only preflight returned
+  `metadataReady=true` for both `status-loop` and `agent-result`; it created,
+  signed or imported no Shortcut.
+- Build 3 was installed in place over build 2 with the same app identity.
+  CoreDevice reported iGentic version 3; Model Lab and MLX Preview remained
+  version 1. The app launched. The first immediate screenshot was black; a
+  capture after three seconds showed the rendered iGentic Agent Home. After
+  installation, the physical USB smoke again verified the fixed
+  Diagnostics/Discovery action and fresh app-owned receipt with no private
+  content.
+- The generator and its focused regression test now set
+  `ENABLE_DEBUG_DYLIB = NO` only for the generated primary target; all six
+  `test_prepare_native_mlx_preview.py` tests passed. The base app project and
+  Preview/runner settings remain unchanged.
+
+| Test | Status | Evidence / limit |
+|---|---|---|
+| Build 3 signing and metadata | PASS | ARM64, strict signature/profile checks; App Intents and SSU/NLU files present |
+| Shortcut metadata preflight | PASS | Read-only factory accepted both status-loop and agent-result descriptors |
+| Build 3 in-place installation | PASS | Existing iGentic app is version 3; other two apps remain installed at version 1 |
+| Build 3 visible UI | PASS | Stable post-start screenshot showed iGentic Agent Home |
+| Build 3 physical Diagnostics/Discovery | PASS | Physical USB smoke verified the fixed action and fresh receipt |
+| Physical Shortcuts discovery/dispatch and Siri | NOT_TESTED | Metadata is packaged; no supported iPhone Shortcuts UI session was available to verify system registration or invocation |
+| Local model inference, ChatGPT return, reminder workflow and full Agent Loop | NOT_TESTED | No inference or system write was run |
+
+The build-metadata failure is resolved for the installed primary candidate.
+The iPhone's actual Shortcuts catalog still needs a system-level invocation
+test; metadata presence alone is not that proof. No app data was exported, no
+other app removed and no reminder created.
