@@ -49,6 +49,32 @@ private actor StubReminderIntentGenerator: ReminderIntentGenerating {
     }
 }
 
+private actor SuspendedReminderGenerator: ReminderIntentGenerating {
+    private let candidate: ReminderIntentCandidate
+    private var response: CheckedContinuation<ReminderIntentCandidate, Never>?
+    private var startWaiter: CheckedContinuation<Void, Never>?
+
+    init(candidate: ReminderIntentCandidate) { self.candidate = candidate }
+
+    func generate(instruction: String, temporalContext: ReminderProposalTemporalContext) async throws -> ReminderIntentCandidate {
+        await withCheckedContinuation { continuation in
+            response = continuation
+            startWaiter?.resume()
+            startWaiter = nil
+        }
+    }
+
+    func waitUntilStarted() async {
+        if response != nil { return }
+        await withCheckedContinuation { startWaiter = $0 }
+    }
+
+    func finish() {
+        response?.resume(returning: candidate)
+        response = nil
+    }
+}
+
 @MainActor
 private final class ProposalWorkflowStore: ReminderStoreBackend {
     var authorization: ReminderTargetAuthorizationState = .fullAccess
@@ -293,6 +319,58 @@ final class ReminderDraftProposalTests: XCTestCase {
             timeZoneIdentifier: zone
         )
         XCTAssertEqual(tooLong, .invalidProposal)
+    }
+
+    func testGeneratedYearsOutsideSchemaAreRejectedBeforeCalendarResolution() async {
+        for year in [0, -1, 10000, 100000] {
+            let generator = StubReminderIntentGenerator(candidate: candidate(year: year))
+            let result = await service(generator).assess(
+                instruction: "Erinnere mich morgen um 18 Uhr.",
+                trustedDataClassification: privateClassification,
+                now: now, timeZoneIdentifier: zone
+            )
+            XCTAssertEqual(result.outcome, .invalidProposal, "year: \(year)")
+            XCTAssertEqual(result.rejectionReason, .invalidLocalDate)
+        }
+    }
+
+    @MainActor
+    func testCancelledProposalDoesNotStartModel() async {
+        let generator = StubReminderIntentGenerator(candidate: candidate())
+        let proposalService = service(generator)
+        let classification = privateClassification
+        let now = now
+        let zone = zone
+        let task = Task { @MainActor in
+            await proposalService.propose(
+                instruction: "Erinnere mich morgen um 18 Uhr.",
+                trustedDataClassification: classification, now: now, timeZoneIdentifier: zone
+            )
+        }
+        task.cancel()
+        let outcome = await task.value
+        XCTAssertEqual(outcome, .generationFailed)
+        let snapshot = await generator.snapshot()
+        XCTAssertEqual(snapshot.callCount, 0)
+    }
+
+    func testCancelledModelResponseCannotBecomeEditableDraft() async {
+        let generator = SuspendedReminderGenerator(candidate: candidate())
+        let proposalService = ReminderDraftProposalService(runtime: AvailableSystemProposalRuntime(), generator: generator)
+        let classification = privateClassification
+        let now = now
+        let zone = zone
+        let task = Task {
+            await proposalService.propose(
+                instruction: "Erinnere mich morgen um 18 Uhr.",
+                trustedDataClassification: classification, now: now, timeZoneIdentifier: zone
+            )
+        }
+        await generator.waitUntilStarted()
+        task.cancel()
+        await generator.finish()
+        let outcome = await task.value
+        XCTAssertEqual(outcome, .generationFailed)
     }
 
     @MainActor

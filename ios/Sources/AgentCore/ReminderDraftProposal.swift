@@ -128,6 +128,7 @@ public struct ReminderDraftProposalService: Sendable {
         now: Date = Date(),
         timeZoneIdentifier: String = TimeZone.current.identifier
     ) async -> ReminderDraftProposalAssessment {
+        guard !Task.isCancelled else { return .init(.generationFailed) }
         let trimmed = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
         let detection = SensitiveDataDetector().detect(in: instruction)
         guard !trimmed.isEmpty,
@@ -164,6 +165,9 @@ public struct ReminderDraftProposalService: Sendable {
             return .init(.generationFailed)
         }
 
+        // Some providers may return normally after cancellation. Their output
+        // must not become an editable draft for a cancelled request.
+        guard !Task.isCancelled else { return .init(.generationFailed) }
         guard candidate.actionName == "reminder.create" else {
             return candidate.actionName.isEmpty
                 ? .init(.invalidProposal, reason: .abstained) : .init(.unsupportedAction)
@@ -181,7 +185,8 @@ public struct ReminderDraftProposalService: Sendable {
               let title = try? CanonicalReminderTitle(candidate.title) else {
             return .init(.invalidProposal, reason: .titleRejected)
         }
-        guard let due = try? ReminderDueDate.resolve(
+        guard (1...9999).contains(candidate.year),
+              let due = try? ReminderDueDate.resolve(
                 year: candidate.year,
                 month: candidate.month,
                 day: candidate.day,
