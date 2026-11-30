@@ -1,0 +1,103 @@
+# iGentic final physical acceptance — 2026-11-30
+
+## Decision
+
+**NOT READY – REMAINING BLOCKERS.** The current PR head is verified and its
+read-only physical diagnostics and host tests provide useful evidence. The
+physical device does not yet run the candidate build, no full on-device Agent
+Loop was exercised, and independent Security review and terminal CI are absent.
+No reminder, note, or other persistent system content was created or changed.
+
+## Exact source and environment
+
+- Repository: `pokekarten/igentic-iphone`
+- PR: [#436](https://github.com/pokekarten/igentic-iphone/pull/436)
+- Issue: [#418](https://github.com/pokekarten/igentic-iphone/issues/418)
+- Tested source commit: `3b8b1a5bab5ca6b2951a8a642c174a7d6fd38f47`
+- Git tree: `3ab6432498d0902c620c7048c805e65ffb874d8c`
+- Working copy: clean detached worktree at the exact PR head; the user's older
+  worktree and its pre-existing local changes were left untouched.
+- Mac: macOS 27.2.1, Xcode 27.2, Swift 6.4.2, Python 3.14.7,
+  Node 26.10.0/npm 11.19.1, 8 GiB RAM, 26 GiB available disk at preflight.
+- Physical target: paired iPhone Air, iOS 27.2.1, Developer Mode enabled,
+  USB/CoreDevice tunnel available. Wi-Fi CoreDevice transport unavailable.
+- No Apple account or signing configuration was changed. No app was removed,
+  offloaded, updated, or installed during this run.
+
+## Evidence matrix
+
+Statuses describe only this run against the exact source above. `PASS` is
+limited to the stated assertion; it does not transfer to a broader workflow.
+
+| Test ID | Function / environment | Expected result | Actual result and verification | Status | Blocker / fix |
+|---|---|---|---|---|---|
+| GIT-01 | PR head and tree | Match requested SHA/tree | `git fetch` and isolated checkout matched both exact values | PASS | None |
+| GIT-02 | Primary worktree safety | Preserve local changes | Primary checkout was 8 commits behind and dirty; not edited or cleaned | PASS | None |
+| CI-01 | Live PR checks at review time | Exact-head terminal checks | 12 named checks passed; Swift CodeQL, simulator, Foundation host, Xcode preflight, and MLX remained pending; aggregate CodeQL was skipped/neutral | BLOCKED | Await exact-head terminal results; skipped aggregate is not security approval |
+| HOST-01 | Repository structure | Validator passes | `python3 scripts/validate_repo_structure.py` passed | PASS | None |
+| HOST-02 | iOS baseline | Baseline validator passes | `python3 scripts/validate_ios27_baseline.py` passed | PASS | None |
+| HOST-03 | Swift host package | Build and all unit tests pass | `swift test --package-path ios --jobs 1`: 406/406 passed; `swift build` passed | PASS | Existing compiler deprecation and test concurrency warnings remain |
+| HOST-04 | Python validation | All suites pass | Runner regression 5/5; scripts 307/307; root tests 36/36; shortcut tests 21/21; autonomy tests 14/14; combined 378 distinct tests passed | PASS | None |
+| PLUG-01 | iPhone-connect Node suite | Tests and UI build pass | Offline `npm ci`; `npm test`: 253 passed, 0 failed, 1 optional Swift-policy-helper test skipped; `npm run build:ui` passed | PASS | Optional helper test was skipped because helper was not configured in this invocation |
+| DEVICE-01 | Read-only readiness | Physical iPhone candidate found | `physical_device_count=1`, `usb-coredevice`, `physical_test_ready=true` | PASS | Readiness only permits an attempt |
+| DEVICE-02 | USB/Wi-Fi discovery | Report actual routes | USB paired/registered/tunnel present; Wi-Fi candidate false and no wireless tunnel | PASS | Wi-Fi physical test cannot run without route |
+| MCP-01 | Plugin doctor | Configured physical backend | Reports configured physical iPhone and USB CoreDevice route | PASS | Does not prove display control |
+| MCP-02 | Plugin fixed-route smoke | Fresh own-app action and receipt | Physical backend, 16 tools; Discovery action and receipt verified; no private content returned | PASS | Limited to allowlisted diagnostics/discovery route |
+| MCP-03 | USB transport smoke | Independent process verification | Installed=true, process observed and independently checked; foreground and view navigation explicitly false | PASS | Process evidence only |
+| MCP-04 | Wi-Fi transport smoke | Active wireless route | Returned `requestedPhysicalTransportNotVerified` | BLOCKED | No active wireless tunnel; no cable or network setting changed |
+| APP-01 | Installed app identity | Candidate artifact correlated to installed app | Installed apps are iGentic 1, Model Lab 1, MLX Preview 1. Candidate project builds as `org.example.iGenticDiagnostics`; installed iGentic uses another bundle ID. Candidate source/build identity is not established on device | BLOCKED | Same-identity in-place installation not prepared or attempted |
+| APP-02 | Unsigned native iPhoneOS build | Candidate compiles for device SDK | `xcodebuild ... -sdk iphoneos ... CODE_SIGNING_ALLOWED=NO build` succeeded; executable SHA-256 `2f1224b2a239e736b0c9d065ea6db04bf74ce854e6867cb73151d39f8e78f2de` | PASS | Unsigned artifact was not installed; hash is not a signed device-build identity |
+| APP-03 | Candidate physical app UI | Exercise screens, restart, foreground/background, offline | No candidate build installed and no general device UI control session was available | NOT_TESTED | Computer Use iPhone Mirroring is unavailable in this run; current diagnostics bridge only supports fixed own-app routes |
+| SIM-01 | Integrated isolated simulator suite | UI/AppIntent simulator tests complete | `INTEGRATED_SIGNED_SIMULATOR_TEST=failed`; CoreSimulator returned `NSMachErrorDomain Code=-308` (“server died”) during xcodebuild. No app assertion failure was established | BLOCKED | Host simulator infrastructure crash; fresh GitHub simulator check was still pending |
+| MODEL-01 | Apple Foundation Models | Actual proposal inference | Not run on the physical phone. Earlier historical Mac probe is not current device evidence | NOT_TESTED | Candidate not installed; current-run model capability was not established |
+| REM-01 | Deterministic reminder draft and cancel | Draft correct; cancellation creates nothing | Not exercised on physical app in this run | NOT_TESTED | Requires candidate app UI workflow |
+| REM-02 | One approved reminder write/readback | Exactly one synthetic write and independent verification | No write attempted | NOT_TESTED | Requires exact draft/target owner approval and candidate identity; no approval was requested because the draft was never presented |
+| SHORT-01 | Native App Intents / Shortcuts status loop | Fresh correlated finished result, no remote action | Not invoked on physical phone in this run | NOT_TESTED | Historical status-loop evidence is not transferred to this head/build |
+| SIRI-01 | Siri invocation | Real Siri-to-iGentic result | Not invoked | NOT_TESTED | Requires owner-side interaction on the physical phone |
+| CHAT-01 | Apple ChatGPT Extension through Shortcuts | Synthetic response returned to correct task | Not invoked | NOT_TESTED | Distinct from local MCP tests and the ChatGPT consumer app |
+| CHAT-02 | ChatGPT Site/plugin or authenticated account callback | Actual authenticated same-chat return | Not invoked; local plugin tests only establish fixture/contract behavior | NOT_TESTED | No live ChatGPT account return path verified |
+| AGENT-01 | Full local Agent Loop | Request → proposal → approval → one action → independent readback | Not executed on physical phone | NOT_TESTED | Physical candidate installation/UI and owner-approved write/readback are outstanding |
+
+## App identity, signing, and data preservation
+
+The current candidate's Xcode project has an empty `DEVELOPMENT_TEAM` and the
+default bundle identifier `org.example.iGenticDiagnostics`. The installed
+primary iGentic app uses a different identifier. The three existing developer
+apps remain installed. Because an in-place update cannot be proven safe for the
+installed app identity from this candidate configuration, no signing override,
+account change, app update, or data migration was attempted. The unsigned
+executable digest above is for reproducibility only and is not a device receipt.
+
+## Product and release assessment
+
+- The fixed physical Diagnostics/Discovery MCP path works over USB with an
+  app-owned fresh navigation receipt.
+- The USB process-only path does not prove a foreground view.
+- No evidence in this run proves that the main app works without the Mac or
+  without Internet; no radio-off test was performed.
+- No current-run physical local model inference was performed. An MLX build or
+  a historical Mac probe is not inference evidence.
+- Siri, Shortcuts execution, Apple ChatGPT Extension, Site/plugin account path,
+  reminder draft/cancel/write and independent reminder readback are untested
+  on the candidate build.
+- The full physical Agent Loop is not accepted.
+- PR #436 remains Draft/open. Independent Security review, terminal exact-head
+  checks, owner approval, and main-branch governance/release gates remain open.
+- No merge to `main` was performed.
+
+## Next required steps
+
+1. Resolve the app bundle/signing configuration against the already installed
+   iGentic identity without removing any app or changing account permissions;
+   obtain explicit approval before an in-place installation.
+2. Install and launch the exact signed candidate, record its executable digest
+   privately, and run the fixed physical diagnostics plus owner-driven UI checks.
+3. Run and independently verify the local Status Loop, Siri and ChatGPT paths
+   separately, with fresh task correlation and no private text in GitHub.
+4. Perform the reminder cancel test first. Only after showing the exact
+   synthetic draft and destination, obtain one specific write approval; attempt
+   once and independently read back. Never retry an uncertain save.
+5. Re-run the failing simulator test on a fresh isolated simulator; resolve
+   whether CodeQL is configured and wait for every required check to terminate.
+6. Obtain an independent Security review and complete the separately tracked
+   main-branch and release governance gates before owner merge review.
