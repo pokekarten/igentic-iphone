@@ -32,7 +32,11 @@ grep -E 'Executed [0-9]+ tests, with 0 failures' "$work/swift-tests.log" | tail 
 # Both probe switches must be disabled, even if inherited from the shell.
 IGENTIC_RUN_LOCAL_MODEL_PROBE=0 IGENTIC_RUN_LOCAL_REMINDER_DRAFT_PROBE=0 \
   swift run --jobs 2 --scratch-path "$work/scratch" AppleOnDeviceProposalProbe >"$work/optout.log" 2>&1
-[[ "$(grep '^LOCAL_MODEL_PROBE=' "$work/optout.log" || true)" == 'LOCAL_MODEL_PROBE=skipped (explicit opt-in required)' ]]
+opt_out_result="$(grep '^LOCAL_MODEL_PROBE=' "$work/optout.log" || true)"
+if [[ "$opt_out_result" != 'LOCAL_MODEL_PROBE=skipped (explicit opt-in required)' ]]; then
+  echo 'INTEGRATED_DEFAULT_MODEL_PROBE=unexpected-output' >&2
+  exit 1
+fi
 echo 'INTEGRATED_DEFAULT_MODEL_INFERENCE=skipped'
 
 if [[ "${IGENTIC_RUN_LOCAL_MODEL_PROBE:-0}" == "1" ]]; then
