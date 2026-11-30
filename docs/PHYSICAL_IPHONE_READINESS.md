@@ -19,7 +19,9 @@ Exit code 0 means a paired physical iPhone has an available or connected tunnel:
 a test attempt**, not proof that deployment signing, device trust,
 Developer Mode or App Intents will work. Exit code 2 means no qualifying
 physical iPhone; exit code 3 means the local diagnostic command or
-saved input failed.
+saved input failed. Duplicate JSON fields (including escaped spellings) and an explicit
+CoreDevice `info` envelope without `outcome=success` are rejected, even when
+a partial device list looks ready. Older result-only fixtures remain supported.
 
 For offline, synthetic reproduction without contacting the phone:
 

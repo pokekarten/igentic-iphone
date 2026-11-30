@@ -1,5 +1,9 @@
 """Synthetic, no-device tests for structured CoreDevice readiness."""
 import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -46,6 +50,29 @@ class ReadinessTests(unittest.TestCase):
         self.assertEqual(report["ready_routes"], ["coredevice-transport-unclassified"])
         self.assertNotIn("private-hostname", str(report))
         self.assertNotIn("synthetic-private-id", str(report))
+
+    def test_explicit_unsuccessful_coredevice_outcome_cannot_establish_readiness(self):
+        for info in (None, {}, {"outcome": "failure"}, {"outcome": "cancelled"},
+                     {"outcome": "unknown"}, {"outcome": True}):
+            with self.subTest(info=info), self.assertRaises(ValueError):
+                module.classify({"info": info, "result": {"devices": [row()]}})
+        self.assertTrue(module.classify({"info": {"outcome": "success"},
+                                        "result": {"devices": [row()]}})["physical_test_ready"])
+
+    def test_cli_rejects_duplicate_fields_without_echoing_private_content(self):
+        wire = json.dumps({"result": {"devices": [row()]}})
+        for duplicate in (
+                wire.replace('"pairingState": "paired"', '"pairingState": "unpaired", "pairingState": "paired"'),
+                wire.replace('"pairingState": "paired"', r'"pairing\u0053tate": "unpaired", "pairingState": "paired"'),
+                wire.replace('"result":', '"result": {}, "result":', 1)):
+            with self.subTest(), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "fixture.json"
+                path.write_text(duplicate, encoding="utf-8")
+                result = subprocess.run([sys.executable, str(SCRIPT), "--fixture", str(path), "--json"],
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 3)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(result.stderr.strip(), "DEVICE_CHECK=unverified")
 
     def test_no_devices_fail_closed(self):
         self.assertFalse(classify()["physical_test_ready"])

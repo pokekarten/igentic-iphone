@@ -14,9 +14,24 @@ ROUTES = {
     "localnetwork": "network-coredevice",
 }
 
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate CoreDevice JSON field")
+        result[key] = value
+    return result
+
+
 def classify(payload: dict) -> dict:
     if not isinstance(payload, dict) or not isinstance(payload.get("result"), dict):
         raise ValueError("invalid CoreDevice result")
+    # Older result-only fixtures remain supported. An explicit envelope,
+    # however, must confirm success; partial results cannot override failure.
+    if "info" in payload:
+        info = payload["info"]
+        if not isinstance(info, dict) or info.get("outcome") != "success":
+            raise ValueError("unverified CoreDevice outcome")
     rows = payload["result"].get("devices")
     if not isinstance(rows, list):
         raise ValueError("invalid device list")
@@ -62,7 +77,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.fixture:
-            payload = json.loads(args.fixture.read_text(encoding="utf-8"))
+            payload = json.loads(args.fixture.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
         else:
             with tempfile.TemporaryDirectory(prefix="igentic-physical-readiness-") as directory:
                 path = Path(directory) / "devices.json"
@@ -73,9 +88,9 @@ def main(argv=None) -> int:
                 if result.returncode != 0:
                     print("DEVICE_CHECK=devicectl_failed", file=sys.stderr)
                     return 3
-                payload = json.loads(path.read_text(encoding="utf-8"))
+                payload = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
         report = classify(payload)
-    except (OSError, ValueError, TypeError, subprocess.TimeoutExpired):
+    except (OSError, ValueError, TypeError, RecursionError, subprocess.TimeoutExpired):
         print("DEVICE_CHECK=unverified", file=sys.stderr)
         return 3
     if args.json:
