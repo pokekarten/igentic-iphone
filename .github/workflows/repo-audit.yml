@@ -41,6 +41,7 @@ jobs:
           python3 scripts/validation_summary.py
           python3 -m unittest discover -s scripts -p 'test_validation_summary.py' -v
           python3 -m unittest discover -s scripts -p 'test_integrated_acceptance_runner.py' -v
+          python3 -m unittest discover -s scripts -p 'test_validate_physical_reminder_evidence.py' -v
 
       - name: Validate combined iOS 27 test target, policy and plugin contracts
         run: |

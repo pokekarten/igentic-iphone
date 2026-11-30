@@ -91,3 +91,45 @@ Status Loop in Apple Shortcuts and observing a fresh completed result,
 then trying the Siri entry and the separate ChatGPT handoff. For #433,
 verify audio interruption and recovery in a signed build containing
 that PR, using only synthetic input and authorized test writes.
+
+## Physical reminder: correlate one observed run
+
+For the physical reminder test, record the exact clean source commit and SHA-256
+of the locally signed app executable. Observe the installation and launch of
+that artifact on the same iPhone; version/build number alone is insufficient.
+If the installation cannot be correlated, stop and mark identity NOT_TESTED.
+Use a unique synthetic title, independently check zero matches before the
+write, and obtain the owner's approval for the exact draft and sync target.
+Observe one save attempt and independently check exactly one matching entry in
+Apple Reminders. Never retry an uncertain write. Keep all raw evidence private.
+
+The optional local metadata consistency check is not hardware attestation or
+release approval. Create a private JSON file outside the repository only from
+actual observations. Set the same synthetic correlation token (64 lowercase
+hex digits, not a real task ID) in each of the four observed stages. Do not
+construct a PASS record from examples, historical tests, or assumed values.
+The fields are:
+
+- `schema`: `igentic.physical.reminder.review.v1`; `environment`: `physical-iphone`;
+  `synthetic_only`: true.
+- `build_identity`: `source_commit` (40 hex), `build_sha256` (64 hex),
+  `method`: `observed-signed-install-and-launch`.
+- `stages`: four objects in order, each with `stage`, `status`, `source_commit`,
+  `build_sha256`, `task_token`, `method`. Stage/method pairs: `request` /
+  `owner-visible-request`, `approval` / `owner-visible-approval`, `execution` /
+  `native-save`, `readback` / `apple-reminders-independent`.
+- `matching_before`, `matching_after`, `write_attempts`: actual observed counts.
+
+Run against independently established expected source and signed binary digest:
+
+```bash
+python3 scripts/validate_physical_reminder_evidence.py "$PRIVATE_RECORD" \
+  --expected-commit "$EXPECTED_COMMIT" --expected-build-sha256 "$EXPECTED_BUILD"
+```
+
+Only publish the limited consistency result and sanitized evidence summary in
+#418; never publish the private record or token. A failed/missing stage remains
+FAIL, BLOCKED or NOT_TESTED in the human report. A consistency PASS only checks
+metadata agreement; actual observed device evidence, independent review and all
+other release gates are still required. Test Siri, Shortcuts, ChatGPT and model
+inference separately; none inherits a reminder result.
