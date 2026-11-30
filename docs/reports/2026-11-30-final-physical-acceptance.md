@@ -361,7 +361,8 @@ Shortcut metadata failure above. Product app sources remain at
 - A focused ARM64 signed build used `ENABLE_DEBUG_DYLIB=NO` for the generated
   primary target. This keeps the app code in the main executable for Xcode's
   App Intents metadata extraction. The local build generated
-  `Metadata.appintents/extract.actionsdata`, `root.ssu.yaml` and NLU files.
+  `Metadata.appintents/extract.actionsdata`, App Shortcut training YAML and
+  NLU files.
   Strict code-signature verification passed; the profile was unexpired and
   matched the same app identity/team and the connected device. Build number is
   3; executable SHA-256:
@@ -378,8 +379,8 @@ Shortcut metadata failure above. Product app sources remain at
   content.
 - The generator and its focused regression test now set
   `ENABLE_DEBUG_DYLIB = NO` only for the generated primary target; all six
-  `test_prepare_native_mlx_preview.py` tests passed. The base app project and
-  Preview/runner settings remain unchanged.
+  `scripts/test_prepare_native_mlx_preview.py` tests passed. The base app
+  project and Preview/runner settings remain unchanged.
 
 | Test | Status | Evidence / limit |
 |---|---|---|
