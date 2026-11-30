@@ -104,17 +104,29 @@ export class PhoneService {
     return observation;
   }
   async observe(id) {
-    return this.within(id, async s => this.record(s, await this.backend.observe(s.controller.signal)));
+    return this.within(id, async s => {
+      // CoreDevice receipts describe a launch, not a continuous screen read.
+      // A new session or invalidated launch must establish its own view first.
+      if (this.backend.driver === 'coredevice-native' && !s.observation)
+        throw new PluginError('nativeStateUnknown');
+      s.observation = undefined;
+      return this.record(s, await this.backend.observe(s.controller.signal));
+    });
   }
   async nativeLaunch(id) {
     return this.within(id, async s => {
       if (typeof this.backend.launchOwnApp !== 'function')
         throw new PluginError('nativeDriverRequired');
+      // Even an unsuccessful launch may have changed the foreground process.
+      s.observation = undefined;
       return this.backend.launchOwnApp(s.controller.signal);
     });
   }
   async open(id) {
-    return this.within(id, async s => this.record(s, await this.backend.open(s.controller.signal)));
+    return this.within(id, async s => {
+      s.observation = undefined;
+      return this.record(s, await this.backend.open(s.controller.signal));
+    });
   }
   observationAge(s, observationId) {
     const o = s.observation;
