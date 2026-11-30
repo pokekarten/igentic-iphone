@@ -157,7 +157,7 @@ public struct CreateReminderTaskView: View {
         let text = instruction
         let zone = timeZoneIdentifier
         proposalTask = Task {
-            let outcome = await proposalService.propose(
+            let assessment = await proposalService.assess(
                 instruction: text,
                 trustedDataClassification: DataClassification(
                     level: .contextualPrivateData,
@@ -170,7 +170,7 @@ public struct CreateReminderTaskView: View {
                 return
             }
             generatingProposal = false
-            switch outcome {
+            switch assessment.outcome {
             case .proposed(let proposal):
                 title = proposal.title.value
                 due = Date(timeIntervalSince1970: TimeInterval(proposal.due.resolvedUnixSeconds))
@@ -184,7 +184,7 @@ public struct CreateReminderTaskView: View {
             case .unsupportedAction:
                 notice = "Das Modell hat keine unterstützte Erinnerungsaufgabe vorgeschlagen. Es wurde nichts erstellt."
             case .invalidProposal:
-                notice = "Der Modellvorschlag war nicht eindeutig oder nicht gültig. Bitte den Entwurf manuell ausfüllen."
+                notice = ReminderDraftProposalFeedback.invalidProposalMessage(reason: assessment.rejectionReason)
             }
         }
     }
