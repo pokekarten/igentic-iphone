@@ -303,7 +303,9 @@ the historical 2026-11-30 observations above.
 - The owner explicitly authorized the ordinary same-identity in-place update
   without a comprehensive backup prerequisite. Build 2 was installed over the
   existing iGentic app and launched. CoreDevice then reported bundle version
-  2 and independently observed the app process. No app-container export,
+  2 and independently observed the app process. The app was then terminated
+  and relaunched once; CoreDevice again reported build 2 and observed its
+  process. No app-container export,
   backup, deletion, or change to Model Lab or MLX Preview was performed.
 - Physical plugin checks after installation: `npm run doctor` found the USB
   CoreDevice route; `npm run smoke` returned `backend=physical`, 16 tools,
@@ -323,6 +325,7 @@ the historical 2026-11-30 observations above.
 | Signed primary build 2 | PASS | ARM64; strict signature and profile identity/validity checks; executable hash above |
 | In-place install | PASS | Existing iGentic bundle updated to version 2; Model Lab and Preview remain version 1 |
 | App process launch | PASS | CoreDevice launch plus independent process observation |
+| Own-app restart | PASS | Terminated only iGentic, relaunched same bundle, rechecked installed build 2 and observed process |
 | Fixed physical Diagnostics/Discovery route | PASS | Physical MCP smoke action and fresh app-owned receipt; no private content returned |
 | General visual/accessibility UI, restart and settings retention | NOT_TESTED | No screenshot/accessibility session; no app-container inspection was authorized |
 | Featured App Shortcut build metadata | FAIL | Swift constant metadata contains `iGenticDiagnosticsShortcuts` and its phrases; `IGENTIC_LOCAL_MLX_PRIMARY` is active and the Preview flag is absent. However, the local signed Debug app has no `Metadata.appintents/extract.actionsdata`, and Xcode's training step reported “No AppShortcuts found - Skipping.” This is a local metadata extraction failure, not proof that physical Shortcuts discovery failed. The Debug executable is a small stub while app code is in `.debug.dylib`; that is a plausible cause, not yet proven. |
