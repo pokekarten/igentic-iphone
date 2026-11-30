@@ -25,6 +25,29 @@ Prefer implementing, testing and measuring the next product/kernel capability.
 
 Exact byte/runtime identity is required only when a claim genuinely depends on it. Ordinary engineering should optimize correctness, privacy properties, maintainability, user value, test coverage and current model/runtime quality.
 
+## Practical device delivery
+
+Prefer one coherent, GitHub-published acceptance candidate and one coordinated
+physical session over repeated installations or handoffs of local ZIPs. Use CI
+and unsigned native builds to resolve compilation/packaging issues first; do
+not repeat unrelated passed checks just to create activity. Keep a known-good
+fallback and investigate a failed check at its actual boundary.
+
+The free-team development-app limit is a real constraint, not a reason to block
+manual in-place testing. Prefer consolidating the primary app and MLX Preview;
+keep Model Lab while it holds unique research data. Distinguish re-downloadable
+artifacts from irreplaceable measurements/settings. Agree a proportionate
+recovery plan with the owner before changing installed apps, respecting any
+existing consent conditions. Verify identity and restoration where needed; never
+assume that an ordinary backup covers excluded model directories. A test-runner,
+wireless transport and a cloud callback are not prerequisites for a local manual
+smoke test. Treat unavailable optional capabilities as separate results.
+
+These are practical defaults, not new release gates. Preserve actual security,
+privacy and owner consent; separate software, device and repository-admission
+results. Use the existing PR and issue for concise coordination, and keep the
+physical work to the remaining real platform questions.
+
 ## Product and safety boundaries
 
 - Never commit secrets, tokens, private user data, messages, health/financial content or local credentials.

@@ -22,31 +22,93 @@ public struct LocalModelArtifactStore: Sendable {
             .appendingPathComponent("iGentic/LocalModels", isDirectory: true)
     }
 
-    private var destination: URL { root.appendingPathComponent("qwen3-0.6b-" + PinnedMLXSnapshot.revision, isDirectory: true) }
+    // Keep the original Qwen path compatible with existing installed models.
+    // Research artifacts have distinct names and no runtime lookup API.
+    func destination(for pin: LocalModelMigrationCatalog.Pin) -> URL {
+        let prefix = pin == .qwen3 ? pin.rawValue : "research-" + pin.rawValue
+        return root.appendingPathComponent(prefix + "-" + pin.descriptor.revision, isDirectory: true)
+    }
 
-    /// Only the reviewed Qwen pin can be imported in this first slice. Exact
-    /// bytes are verified after copying, not trusted from the source folder.
     public func importQwen(from source: URL) throws -> PinnedMLXSnapshot.Receipt {
+        try importPinnedModel(.qwen3, from: source)
+    }
+
+    /// Explicit owner-selected pinned artifacts only. Research storage is not
+    /// runtime admission: no arbitrary manifest, provider or dispatch API.
+    public func importPinnedModel(_ pin: LocalModelMigrationCatalog.Pin, from source: URL) throws -> PinnedMLXSnapshot.Receipt {
         try Task.checkCancellation()
         #if canImport(CryptoKit)
-        return try importSnapshot(from: source, entries: PinnedMLXSnapshot.qwenFiles,
-                           verify: PinnedMLXSnapshot.verifyQwen3)
+        return try importSnapshot(from: source, entries: pin.manifest.files, pin: pin,
+                                  verify: pin.verifyExport(directory:))
         #else
         throw Failure.digestUnavailable
         #endif
     }
 
-    /// Rehash rather than trusting a cached 'installed' flag. This is a byte
-    /// receipt only; a future runtime needs its own exclusive load lease.
     public func verifyInstalledQwen() throws -> PinnedMLXSnapshot.Receipt {
+        try verifyInstalledModel(.qwen3)
+    }
+
+    /// Byte integrity only. Does not grant runtime access or change routing.
+    public func verifyInstalledModel(_ pin: LocalModelMigrationCatalog.Pin) throws -> PinnedMLXSnapshot.Receipt {
         try Task.checkCancellation()
         return try withLease {
-            guard try exists(destination) else { throw Failure.missing }
+            let target = destination(for: pin)
+            guard try exists(target) else { throw Failure.missing }
             try Task.checkCancellation()
-            let verification = PinnedMLXSnapshot.verifyQwen3(directory: destination)
+            let verification = pin.verifyExport(directory: target)
             try Task.checkCancellation()
-            let receipt = try verification.get()
-            return receipt
+            return try verification.get()
+        }
+    }
+
+    public enum InventoryStatus: String, Codable, Sendable {
+        case missing, verifiedBytes, rejected, verificationUnavailable
+    }
+
+    public struct InventoryEntry: Equatable, Codable, Sendable {
+        public let model: LocalModelMigrationCatalog.Descriptor
+        public let status: InventoryStatus
+    }
+
+    /// Explicit, potentially expensive audit of known revision-bound paths.
+    /// A single lease excludes cooperating imports and inference. Results are
+    /// point-in-time byte checks, never runtime admission or deletion approval.
+    public func inventory() throws -> [InventoryEntry] {
+        try inventory(verify: { pin, directory in pin.verifyExport(directory: directory) })
+    }
+
+    // Internal fixture seam; callers outside AgentCore cannot supply a verifier.
+    func inventory(verify: (LocalModelMigrationCatalog.Pin, URL) -> Result<PinnedMLXSnapshot.Receipt, PinnedMLXSnapshot.Rejection>) throws -> [InventoryEntry] {
+        try Task.checkCancellation()
+        return try withLease {
+            var result: [InventoryEntry] = []
+            for pin in LocalModelMigrationCatalog.Pin.allCases {
+                try Task.checkCancellation()
+                let model = pin.descriptor
+                let target = destination(for: pin)
+                var info = stat()
+                let status: InventoryStatus
+                if lstat(target.path, &info) != 0 {
+                    guard errno == ENOENT else { throw Failure.unsafeDirectory }
+                    status = .missing
+                } else if info.st_mode & mode_t(S_IFMT) != mode_t(S_IFDIR) {
+                    status = .rejected
+                } else {
+                    switch verify(pin, target) {
+                    case .success(let receipt):
+                        status = receipt.modelID == model.modelID && receipt.revision == model.revision
+                            && receipt.fileCount == model.fileCount && receipt.totalBytes == model.totalBytes
+                            ? .verifiedBytes : .rejected
+                    case .failure(.cancelled): throw CancellationError()
+                    case .failure(.digestUnavailable): status = .verificationUnavailable
+                    case .failure: status = .rejected
+                    }
+                }
+                try Task.checkCancellation()
+                result.append(.init(model: model, status: status))
+            }
+            return result
         }
     }
 
@@ -58,6 +120,7 @@ public struct LocalModelArtifactStore: Sendable {
         operation: @Sendable (URL, PinnedMLXSnapshot.Receipt) async throws -> T
     ) async throws -> T {
         try await withAsyncLease {
+            let destination = destination(for: .qwen3)
             guard try exists(destination) else { throw Failure.missing }
             let verification = PinnedMLXSnapshot.verifyQwen3(directory: destination)
             try Task.checkCancellation()
@@ -80,15 +143,18 @@ public struct LocalModelArtifactStore: Sendable {
     /// its existing SHA256 verifier. Caller controls the private root; no
     /// protection against a hostile ancestor or unrelated process writing it.
     func importSnapshot(from source: URL, entries: [PinnedMLXSnapshot.Entry],
+                        pin: LocalModelMigrationCatalog.Pin = .qwen3,
                         verify: (URL) -> Result<PinnedMLXSnapshot.Receipt, PinnedMLXSnapshot.Rejection>) throws -> PinnedMLXSnapshot.Receipt {
         try Task.checkCancellation()
         return try withLease {
             try Task.checkCancellation()
+            let destination = destination(for: pin)
             guard !(try exists(destination)) else { throw Failure.alreadyPresent }
-            let total = entries.reduce(Int64(0)) { $0 + $1.bytes }
-            guard (1...32).contains(entries.count), total > 0, total <= 4_000_000_000,
+            guard (1...32).contains(entries.count),
                   Set(entries.map(\.name)).count == entries.count,
-                  entries.allSatisfy({ $0.bytes > 0 && !$0.name.isEmpty && $0.name != "." && $0.name != ".." && !$0.name.contains("/") && !$0.name.contains("\0") }) else { throw Failure.invalidSource }
+                  entries.allSatisfy({ (1...4_000_000_000).contains($0.bytes) && !$0.name.isEmpty && $0.name != "." && $0.name != ".." && !$0.name.contains("/") && !$0.name.contains("\0") }) else { throw Failure.invalidSource }
+            let total = entries.reduce(Int64(0)) { $0 + $1.bytes }
+            guard total <= 4_000_000_000 else { throw Failure.invalidSource }
             let fs = try FileManager.default.attributesOfFileSystem(forPath: root.path)
             let required = try LocalModelImportCapacity.requiredBytes(forArtifactBytes: total)
             guard let free = fs[.systemFreeSize] as? NSNumber, free.int64Value >= required else { throw Failure.insufficientSpace }
@@ -112,8 +178,8 @@ public struct LocalModelArtifactStore: Sendable {
             case .failure(.digestUnavailable): throw Failure.digestUnavailable
             case .failure: throw Failure.verificationFailed
             }
-            guard receipt.modelID == PinnedMLXSnapshot.modelID,
-                  receipt.revision == PinnedMLXSnapshot.revision,
+            guard receipt.modelID == pin.descriptor.modelID,
+                  receipt.revision == pin.descriptor.revision,
                   receipt.fileCount == entries.count, receipt.totalBytes == total else { throw Failure.verificationFailed }
             try Task.checkCancellation()
             guard !(try exists(destination)) else { throw Failure.alreadyPresent }
