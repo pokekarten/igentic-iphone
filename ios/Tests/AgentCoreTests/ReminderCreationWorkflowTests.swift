@@ -197,6 +197,49 @@ final class ReminderCreationWorkflowTests: XCTestCase {
     }
 
     @MainActor
+    func testApprovalAgeIsRecheckedAtCapabilityDispatch() async throws {
+        for (initialAge, dispatchAge) in [(299.0, 301.0), (50.0, 49.0), (1.0, -1.0)] {
+            let start = Date(timeIntervalSince1970: 1_800_000_000)
+            var reads = 0
+            let store = FakeReminderStore()
+            let flow = ReminderCreationWorkflow(backend: store, now: {
+                defer { reads += 1 }
+                switch reads {
+                case 0: return start
+                case 1: return start.addingTimeInterval(initialAge)
+                default: return start.addingTimeInterval(dispatchAge)
+                }
+            })
+            flow.prepare(title: "Demo", due: try due(), allowSyncedStore: false)
+            let approval = try receipt(flow)
+            await flow.execute(approval: approval)
+            XCTAssertEqual(flow.state, .expired)
+            XCTAssertNil(flow.subject)
+            XCTAssertEqual(store.executionCount, 0)
+            XCTAssertEqual(store.saveCount, 0)
+            await flow.execute(approval: approval)
+            XCTAssertEqual(store.executionCount, 0)
+        }
+    }
+
+    @MainActor
+    func testApprovalWithinWindowAtDispatchStillSavesOnce() async throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var reads = 0
+        let store = FakeReminderStore()
+        let flow = ReminderCreationWorkflow(backend: store, now: {
+            defer { reads += 1 }
+            return start.addingTimeInterval(reads == 0 ? 0 : (reads == 1 ? 299 : 300))
+        })
+        flow.prepare(title: "Demo", due: try due(), allowSyncedStore: false)
+        let approval = try receipt(flow)
+        await flow.execute(approval: approval)
+        await flow.execute(approval: approval)
+        XCTAssertEqual(flow.state, .verified)
+        XCTAssertEqual(store.saveCount, 1)
+    }
+
+    @MainActor
     func testUncertainSaveIsTerminalAndCannotBeBlindlyRetried() async throws {
         let store = FakeReminderStore()
         store.result = .uncertain

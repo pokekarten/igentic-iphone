@@ -7,7 +7,7 @@ package enum ReminderCreationState: String, Equatable, Sendable {
 }
 
 package enum ReminderSaveResult: Equatable, Sendable {
-    case verified, uncertain, permissionUnavailable, targetChanged, cancelled
+    case verified, uncertain, permissionUnavailable, targetChanged, cancelled, expired
 }
 
 /// No model, raw task, or caller-supplied calendar identifier reaches this seam.
@@ -154,6 +154,10 @@ package final class ReminderCreationWorkflow {
         audit.record(.init(type: .reminderExecutionStarted, message: "createReminder.started", dataSensitivity: draft.effectiveDataSensitivity))
         let consumed = await ledger.consume(capability.id) { @MainActor [backend] in
             guard !Task.isCancelled else { return ReminderSaveResult.cancelled }
+            // The async capability boundary can outlast the approval window.
+            // Never dispatch an expired or backwards-moving approval clock.
+            let dispatchAge = self.now().timeIntervalSince(preparedAt)
+            guard dispatchAge >= age, dispatchAge <= 300 else { return .expired }
             return backend.saveAndVerify(draft)
         }
         switch consumed {
@@ -166,6 +170,7 @@ package final class ReminderCreationWorkflow {
             case .permissionUnavailable: state = .needsPermission
             case .targetChanged: state = .targetChanged
             case .cancelled: state = .cancelled
+            case .expired: state = .expired
             }
         }
         self.draft = nil
