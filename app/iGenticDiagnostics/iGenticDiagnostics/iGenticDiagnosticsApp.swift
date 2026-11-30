@@ -3,7 +3,7 @@ import AppIntents
 import UIKit
 import AgentCore
 import iGenticApp
-#if IGENTIC_LOCAL_MLX_PREVIEW
+#if IGENTIC_LOCAL_MLX_PREVIEW || IGENTIC_LOCAL_MLX_PRIMARY
 import MLXProbe
 #endif
 
@@ -50,7 +50,7 @@ struct iGenticDiagnosticsApp: App {
                     iGenticChatGPTHandoffPreviewReceiptWriter.writeObserved(route: route)
                 }
             )
-            #if IGENTIC_LOCAL_MLX_PREVIEW
+            #if IGENTIC_LOCAL_MLX_PREVIEW || IGENTIC_LOCAL_MLX_PRIMARY
             .localQwenDiagnosticRunner(.init(run: { try await MLXProbe.runInstalledQwenDiagnostic() },
                 decisionProbe: { try await MLXProbe.runInstalledQwenDecisionProbe() }))
             #endif

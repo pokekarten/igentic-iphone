@@ -10,6 +10,7 @@ let package = Package(
     ],
     products: [
         .executable(name: "iGenticAgentCLI", targets: ["iGenticAgentCLI"]),
+        .executable(name: "iGenticModelMigrationCheck", targets: ["iGenticModelMigrationCheck"]),
         .executable(name: "iGenticPluginPolicy", targets: ["iGenticPluginPolicy"]),
         .library(name: "AgentCore", targets: ["AgentCore"]),
         .library(name: "iGenticApp", targets: ["iGenticApp"]),
@@ -18,6 +19,7 @@ let package = Package(
     ],
     targets: [
         .executableTarget(name: "iGenticAgentCLI", dependencies: ["iGenticApp"]),
+        .executableTarget(name: "iGenticModelMigrationCheck", dependencies: ["AgentCore"]),
         .executableTarget(name: "iGenticPluginPolicy", dependencies: ["AgentCore"]),
         .target(name: "AgentCore"),
         .executableTarget(name: "AppleOnDeviceProposalProbe", dependencies: ["AgentCore"]),

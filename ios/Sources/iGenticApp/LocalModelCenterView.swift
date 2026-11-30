@@ -35,10 +35,13 @@ public extension View {
 @MainActor
 struct LocalModelCenterView: View {
     @State private var choosing = false
+    @State private var selectedPin: LocalModelMigrationCatalog.Pin = .qwen3
+    @State private var importPin: LocalModelMigrationCatalog.Pin = .qwen3
     @State private var job: Task<Void, Never>?
     @State private var generation = UUID()
     @State private var message = "Noch keine lokale Prüfung."
     @State private var capacityMessage: String?
+    @State private var inventory: [LocalModelArtifactStore.InventoryEntry]?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.localQwenDiagnosticRunner) private var diagnosticRunner
     @State private var diagnosticReport: String?
@@ -51,9 +54,24 @@ struct LocalModelCenterView: View {
                 Text("Gerätestatus, lokale Notizen und modellfreie Dokumentenaufträge benötigen kein Sprachmodell.")
                 Text("Apple Foundation Models: " + OnDeviceModelReadiness.code(for: AppleFoundationModelsRuntime().availability))
             }
-            Section("Qwen3 0.6B – lokales Artefakt") {
-                Text(PinnedMLXSnapshot.modelID).font(.footnote)
-                Text("Modellgröße: " + ByteCountFormatter.string(fromByteCount: LocalModelArtifactStore.requiredQwenBytes, countStyle: .file))
+            Section("Lokale Modellartefakte") {
+                Picker("Modell", selection: $selectedPin) {
+                    ForEach(LocalModelMigrationCatalog.Pin.allCases, id: \.self) { pin in
+                        Text(pin.rawValue).tag(pin)
+                    }
+                }
+                .accessibilityIdentifier("igentic-model-center-pin")
+                .disabled(job != nil || choosing || scenePhase != .active)
+                .onChange(of: selectedPin) { _, _ in
+                    message = "Noch keine lokale Prüfung für diese Auswahl."
+                    capacityMessage = nil
+                    diagnosticReport = nil
+                }
+                Text(selectedPin.descriptor.modelID).font(.footnote)
+                Text("Modellgröße: " + ByteCountFormatter.string(fromByteCount: selectedPin.descriptor.totalBytes, countStyle: .file))
+                if selectedPin.descriptor.scope == .researchOnly {
+                    Text("Nur Forschungsarchiv: keine produktive Modellfreigabe und keine Inferenz aus diesem Import.").font(.caption)
+                }
                 Text("Wähle einen bereits vollständig verfügbaren Modellordner aus Dateien. Es gibt keinen Download durch iGentic. Dateianbieter können selbst Inhalte nachladen. Vorhandene Modelle werden nicht ersetzt.")
                     .font(.footnote)
                 Button("Freien Speicher für Import prüfen") { checkImportCapacity() }
@@ -63,10 +81,10 @@ struct LocalModelCenterView: View {
                     Text(capacityMessage).font(.footnote)
                         .accessibilityIdentifier("igentic-model-center-capacity-status")
                 }
-                Button("Lokalen Modellordner auswählen") { choosing = true }
+                Button("Lokalen Modellordner auswählen") { importPin = selectedPin; choosing = true }
                     .accessibilityIdentifier("igentic-model-center-import")
                     .disabled(job != nil || scenePhase != .active)
-                Button("Installiertes Artefakt erneut prüfen") { start(source: nil) }
+                Button("Installiertes Artefakt erneut prüfen") { start(source: nil, pin: selectedPin) }
                     .accessibilityIdentifier("igentic-model-center-verify")
                     .disabled(job != nil || scenePhase != .active)
                 if job != nil {
@@ -76,6 +94,22 @@ struct LocalModelCenterView: View {
                 Text(message).accessibilityIdentifier("igentic-model-center-status")
                 Text("Eine erfolgreiche Byteprüfung allein ist keine Aufgabenqualifikation.")
                     .font(.caption)
+            }
+            Section("Modellbestand") {
+                Text("Prüft alle bekannten Modellrevisionen im App-Speicher. Je nach Bestand kann das mehrere Gigabyte lesen. Keine automatische Prüfung oder Inferenz.").font(.caption)
+                Button("Gesamten Modellbestand prüfen") { startInventory() }
+                    .accessibilityIdentifier("igentic-model-center-inventory")
+                    .disabled(job != nil || choosing || scenePhase != .active)
+                if let inventory {
+                    Text("Bytegeprüft: \(inventory.filter { $0.status == .verifiedBytes }.count) von \(inventory.count). Momentaufnahme, keine Modellfreigabe.")
+                    ForEach(inventory, id: \.model.key) { entry in
+                        HStack {
+                            Text(entry.model.key.rawValue)
+                            Spacer()
+                            Text(inventoryLabel(entry.status)).font(.caption)
+                        }
+                    }
+                }
             }
             Section("Experimentelle lokale Inferenz") {
                 Text("Beide Modelle verwenden denselben begrenzten nativen Diagnoseauftrag. Kein Cloud-Fallback.").font(.caption)
@@ -87,7 +121,7 @@ struct LocalModelCenterView: View {
                 .accessibilityIdentifier("igentic-model-center-apple-diagnose")
                 .disabled(job != nil || scenePhase != .active || AppleFoundationModelsRuntime().availability != .available)
                 if let diagnosticRunner {
-                    Text("Nur die feste, lesende Gerätediagnose. Keine freien Aufträge oder Schreibaktionen. Verwende ein importiertes Modell.").font(.caption)
+                    Text("Nur die feste, lesende Gerätediagnose mit Qwen3 0.6B, unabhängig von der Archiv-Auswahl. Keine freien Aufträge oder Schreibaktionen.").font(.caption)
                     Button("Qwen-Diagnose lokal starten") { startDiagnostic(label: "Qwen", runner: diagnosticRunner) }
                         .accessibilityIdentifier("igentic-model-center-diagnose")
                         .disabled(job != nil || scenePhase != .active)
@@ -106,12 +140,12 @@ struct LocalModelCenterView: View {
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { result in
             guard job == nil, scenePhase == .active else { return }
             switch result {
-            case .success(let url): start(source: url)
+            case .success(let url): start(source: url, pin: importPin)
             case .failure: message = "Kein Modellordner übernommen."
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { diagnosticReport = nil; capacityMessage = nil }
+            if phase != .active { diagnosticReport = nil; capacityMessage = nil; inventory = nil }
             if phase == .background || (phase != .active && diagnosticActive) { stop() }
         }
         .onDisappear { stop() }
@@ -121,7 +155,7 @@ struct LocalModelCenterView: View {
         guard job == nil, scenePhase == .active else { return }
         do {
             let reading = try LocalModelImportCapacity.read(at: LocalModelArtifactStore.defaultRoot(),
-                artifactBytes: LocalModelArtifactStore.requiredQwenBytes)
+                artifactBytes: selectedPin.descriptor.totalBytes)
             let status = reading.sufficient ? "Speicherreserve ausreichend" : "Speicherreserve nicht ausreichend"
             capacityMessage = "\(status). Frei: \(reading.availableBytes) Bytes. Benötigt: \(reading.requiredBytes) Bytes. Momentaufnahme; beim Import wird erneut geprüft."
         } catch {
@@ -129,10 +163,11 @@ struct LocalModelCenterView: View {
         }
     }
 
-    private func start(source: URL?) {
+    private func start(source: URL?, pin: LocalModelMigrationCatalog.Pin) {
         guard job == nil, scenePhase == .active else { return }
         let token = UUID()
         generation = token
+        inventory = nil
         message = "Prüfung läuft."
         capacityMessage = nil
         diagnosticReport = nil
@@ -144,16 +179,16 @@ struct LocalModelCenterView: View {
                 if let source {
                     guard source.startAccessingSecurityScopedResource() else { throw LocalModelArtifactStore.Failure.invalidSource }
                     defer { source.stopAccessingSecurityScopedResource() }
-                    return try artifactStore.importQwen(from: source)
+                    return try artifactStore.importPinnedModel(pin, from: source)
                 }
-                return try artifactStore.verifyInstalledQwen()
+                return try artifactStore.verifyInstalledModel(pin)
             }
             do {
                 let receipt = try await withTaskCancellationHandler {
                     try await worker.value
                 } onCancel: { worker.cancel() }
                 guard !Task.isCancelled, generation == token, scenePhase == .active else { return }
-                message = "Byteprüfung erfolgreich: \(receipt.fileCount) Dateien. Inferenz nicht freigegeben."
+                message = "Byteprüfung erfolgreich (\(pin.rawValue)): \(receipt.fileCount) Dateien. Keine neue Inferenzfreigabe."
             } catch {
                 guard !Task.isCancelled, generation == token, scenePhase == .active else { return }
                 if (error as? LocalModelArtifactStore.Failure) == .alreadyPresent {
@@ -165,6 +200,41 @@ struct LocalModelCenterView: View {
                 } else {
                     message = "Übernahme oder Prüfung fehlgeschlagen. Keine neue Modellfreigabe."
                 }
+            }
+        }
+    }
+
+    private func inventoryLabel(_ status: LocalModelArtifactStore.InventoryStatus) -> String {
+        switch status {
+        case .missing: "Nicht vorhanden"
+        case .verifiedBytes: "Bytes geprüft"
+        case .rejected: "Prüfung abgelehnt"
+        case .verificationUnavailable: "Prüfung nicht verfügbar"
+        }
+    }
+
+    private func startInventory() {
+        guard job == nil, !choosing, scenePhase == .active else { return }
+        let token = UUID()
+        generation = token
+        inventory = nil
+        diagnosticReport = nil
+        capacityMessage = nil
+        message = "Modellbestand wird geprüft."
+        let artifactStore = store
+        job = Task { @MainActor in
+            defer { job = nil }
+            let worker = Task.detached(priority: .utility) { try artifactStore.inventory() }
+            do {
+                let entries = try await withTaskCancellationHandler {
+                    try await worker.value
+                } onCancel: { worker.cancel() }
+                guard !Task.isCancelled, generation == token, scenePhase == .active else { return }
+                inventory = entries
+                message = "Bestandsprüfung abgeschlossen. Keine neue Modellfreigabe."
+            } catch {
+                guard !Task.isCancelled, generation == token, scenePhase == .active else { return }
+                message = "Bestandsprüfung nicht abgeschlossen. Kein bestätigter Gesamtbestand."
             }
         }
     }
@@ -216,6 +286,7 @@ struct LocalModelCenterView: View {
     }
 
     private func stop() {
+        inventory = nil
         diagnosticReport = nil
         guard job != nil else { return }
         generation = UUID()

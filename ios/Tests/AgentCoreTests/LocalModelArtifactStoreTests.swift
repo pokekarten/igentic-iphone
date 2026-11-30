@@ -184,3 +184,158 @@ extension LocalModelArtifactStoreTests {
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
     }
 }
+
+extension LocalModelArtifactStoreTests {
+    private func fixtureReceipt(_ pin: LocalModelMigrationCatalog.Pin) -> PinnedMLXSnapshot.Receipt {
+        .init(modelID: pin.descriptor.modelID, revision: pin.descriptor.revision, fileCount: 1, totalBytes: 3)
+    }
+
+    func testAllPinsHaveDistinctRevisionBoundStorageAndValidCapacity() throws {
+        try fixture { _, root, store in
+            let pins = LocalModelMigrationCatalog.Pin.allCases
+            let paths = pins.map { store.destination(for: $0) }
+            XCTAssertEqual(Set(paths).count, 11)
+            XCTAssertEqual(store.destination(for: .qwen3).path, installed(root).path)
+            for pin in pins {
+                XCTAssertEqual(store.destination(for: pin).deletingLastPathComponent().path, root.path)
+                XCTAssertTrue(store.destination(for: pin).lastPathComponent.hasSuffix(pin.descriptor.revision))
+                XCTAssertEqual(store.destination(for: pin).lastPathComponent.hasPrefix("research-"), pin != .qwen3)
+                XCTAssertNoThrow(try LocalModelImportCapacity.requiredBytes(forArtifactBytes: pin.descriptor.totalBytes))
+            }
+        }
+    }
+
+    func testDifferentResearchPinsCoexistAndNeverReplaceQwen() throws {
+        try fixture { source, root, store in
+            let pins: [LocalModelMigrationCatalog.Pin] = [.qwen3, .qwen35FourB, .qwen3TextFourB]
+            for pin in pins {
+                XCTAssertEqual(try store.importSnapshot(from: source, entries: entries, pin: pin,
+                    verify: { _ in .success(self.fixtureReceipt(pin)) }), fixtureReceipt(pin))
+            }
+            XCTAssertThrowsError(try store.importSnapshot(from: source, entries: entries, pin: .qwen35FourB,
+                verify: { _ in XCTFail("must not verify replacement"); return .failure(.invalidFile) })) {
+                XCTAssertEqual($0 as? LocalModelArtifactStore.Failure, .alreadyPresent)
+            }
+            for pin in pins {
+                XCTAssertEqual(try Data(contentsOf: store.destination(for: pin).appendingPathComponent("fixture.json")), Data("abc".utf8))
+            }
+            try assertNoStage(root)
+        }
+    }
+
+    func testResearchWrongRevisionOrWrongModelNeverPublishes() throws {
+        try fixture { source, root, store in
+            let pin = LocalModelMigrationCatalog.Pin.qwen35FourB
+            let wrong: [PinnedMLXSnapshot.Receipt] = [fixtureReceipt(.qwen3TextFourB),
+                .init(modelID: pin.descriptor.modelID, revision: "wrong", fileCount: 1, totalBytes: 3)]
+            for receipt in wrong {
+                XCTAssertThrowsError(try store.importSnapshot(from: source, entries: entries, pin: pin,
+                    verify: { _ in .success(receipt) })) {
+                    XCTAssertEqual($0 as? LocalModelArtifactStore.Failure, .verificationFailed)
+                }
+                XCTAssertFalse(FileManager.default.fileExists(atPath: store.destination(for: pin).path))
+                try assertNoStage(root)
+            }
+        }
+    }
+
+    func testResearchCancellationAndOversizedManifestNeverPublish() throws {
+        try fixture { source, root, store in
+            let pin = LocalModelMigrationCatalog.Pin.lfm350
+            XCTAssertThrowsError(try store.importSnapshot(from: source, entries: entries, pin: pin,
+                verify: { _ in .failure(.cancelled) })) { XCTAssertTrue($0 is CancellationError) }
+            let oversized: [PinnedMLXSnapshot.Entry] = [.init(name: "a", bytes: Int64.max, digest: ""), .init(name: "b", bytes: Int64.max, digest: "")]
+            XCTAssertThrowsError(try store.importSnapshot(from: source, entries: oversized, pin: pin,
+                verify: { _ in XCTFail("must reject before verification"); return .failure(.invalidFile) })) {
+                XCTAssertEqual($0 as? LocalModelArtifactStore.Failure, .invalidSource)
+            }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: store.destination(for: pin).path))
+            try assertNoStage(root)
+        }
+    }
+
+    @MainActor
+    func testResearchArtifactCannotSatisfyQwenRuntimeAndSharesLease() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LocalModelArtifactStore(root: root)
+        let pin = LocalModelMigrationCatalog.Pin.qwen35
+        let source = root.appendingPathComponent("source")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: false)
+        try Data("abc".utf8).write(to: source.appendingPathComponent("fixture.json"))
+        _ = try store.importSnapshot(from: source, entries: entries, pin: pin, verify: { _ in .success(self.fixtureReceipt(pin)) })
+        do {
+            _ = try await store.withVerifiedQwenForInference { _, _ in XCTFail("research must not reach runtime"); return true }
+            XCTFail("expected missing Qwen")
+        } catch { XCTAssertEqual(error as? LocalModelArtifactStore.Failure, .missing) }
+        _ = try await store.withAsyncLease {
+            XCTAssertThrowsError(try store.verifyInstalledModel(pin)) { XCTAssertEqual($0 as? LocalModelArtifactStore.Failure, .busy) }
+            return true
+        }
+        #if !canImport(CryptoKit)
+        XCTAssertThrowsError(try store.importPinnedModel(pin, from: source)) { XCTAssertEqual($0 as? LocalModelArtifactStore.Failure, .digestUnavailable) }
+        #endif
+    }
+}
+
+extension LocalModelArtifactStoreTests {
+    func testInventoryDistinguishesMissingRejectedAndUnavailable() throws {
+        try fixture { source, root, store in
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            try FileManager.default.createDirectory(at: store.destination(for: .qwen3), withIntermediateDirectories: false)
+            try FileManager.default.createDirectory(at: store.destination(for: .qwen35), withIntermediateDirectories: false)
+            try FileManager.default.createSymbolicLink(at: store.destination(for: .lfm350), withDestinationURL: source)
+            let entries = try store.inventory { pin, _ in
+                XCTAssertNotEqual(pin, .lfm350, "symlink must not reach verifier")
+                return .failure(pin == .qwen3 ? .digestUnavailable : .digestMismatch)
+            }
+            XCTAssertEqual(entries.count, LocalModelMigrationCatalog.Pin.allCases.count)
+            let states = Dictionary(uniqueKeysWithValues: entries.map { ($0.model.key, $0.status) })
+            XCTAssertEqual(states[.qwen3], .verificationUnavailable)
+            XCTAssertEqual(states[.qwen35], .rejected)
+            XCTAssertEqual(states[.lfm350], .rejected)
+            XCTAssertEqual(states[.qwen2b], .missing)
+            XCTAssertEqual(try Data(contentsOf: source.appendingPathComponent("fixture.json")), Data("abc".utf8))
+        }
+    }
+
+    func testInventoryMatchesReceiptWithoutGrantingResearchAdmission() throws {
+        try fixture { _, root, store in
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            for pin in [LocalModelMigrationCatalog.Pin.qwen35, .qwen3] {
+                try FileManager.default.createDirectory(at: store.destination(for: pin), withIntermediateDirectories: false)
+            }
+            let entries = try store.inventory { pin, _ in
+                let d = pin.descriptor
+                return .success(.init(modelID: d.modelID, revision: pin == .qwen3 ? "wrong" : d.revision,
+                    fileCount: d.fileCount, totalBytes: d.totalBytes))
+            }
+            let research = try XCTUnwrap(entries.first { $0.model.key == .qwen35 })
+            XCTAssertEqual(research.status, .verifiedBytes)
+            XCTAssertEqual(research.model.scope, .researchOnly)
+            XCTAssertEqual(entries.first { $0.model.key == .qwen3 }?.status, .rejected)
+        }
+    }
+
+    func testInventoryCancellationReleasesLeaseAndReturnsNoPartialReport() throws {
+        try fixture { _, root, store in
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            try FileManager.default.createDirectory(at: store.destination(for: .qwen3), withIntermediateDirectories: false)
+            XCTAssertThrowsError(try store.inventory { _, _ in .failure(.cancelled) }) { XCTAssertTrue($0 is CancellationError) }
+            XCTAssertEqual(try store.inventory { _, _ in .failure(.digestMismatch) }.count, 11)
+        }
+    }
+
+    func testInventoryRefusesConcurrentLease() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LocalModelArtifactStore(root: root)
+        let completed = try await store.withAsyncLease {
+            XCTAssertThrowsError(try store.inventory()) { XCTAssertEqual($0 as? LocalModelArtifactStore.Failure, .busy) }
+            return true
+        }
+        XCTAssertTrue(completed)
+        XCTAssertEqual(try store.inventory().filter { $0.status == .missing }.count, 11)
+    }
+}

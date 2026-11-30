@@ -8,6 +8,8 @@ on:
       - 'Tools/MLXModelLab/**'
       - 'scripts/prepare_native_mlx_preview.py'
       - 'scripts/test_prepare_native_mlx_preview.py'
+      - 'scripts/validate_native_mlx_build.py'
+      - 'scripts/test_validate_native_mlx_build.py'
       - '.github/workflows/native-mlx-preview-build.yml'
 
 permissions:
@@ -23,7 +25,13 @@ defaults:
 
 jobs:
   preview-build:
-    name: Optional native MLX preview (unsigned iPhoneOS build)
+    name: Optional native MLX ${{ matrix.variant }} (unsigned iPhoneOS build)
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [preview, primary]
+    env:
+      MLX_VARIANT: ${{ matrix.variant }}
     runs-on: xcode-27
     timeout-minutes: 45
     steps:
@@ -42,31 +50,36 @@ jobs:
           git clean -fdx
           git config --global --add safe.directory "${GITHUB_WORKSPACE}"
 
-      - name: Check Xcode and preview generator
+      - name: Check Xcode and MLX project generator
         run: |
           set -euo pipefail
           version="$(xcodebuild -version)"
           printf '%s\n' "$version"
           grep -Eq '^Xcode 27([.]|$)' <<< "$version"
           python3 -m unittest discover -s scripts -p 'test_prepare_native_mlx_preview.py' -v
-          python3 scripts/prepare_native_mlx_preview.py
-          plutil -lint app/iGenticDiagnostics/iGenticDiagnosticsMLX.xcodeproj/project.pbxproj
+          python3 -m unittest discover -s scripts -p 'test_validate_native_mlx_build.py' -v
+          case "$MLX_VARIANT" in
+            preview) python3 scripts/prepare_native_mlx_preview.py ;;
+            primary) python3 scripts/prepare_native_mlx_preview.py --primary ;;
+            *) exit 1 ;;
+          esac
 
       - name: Resolve dependencies and compile optional app for arm64
         run: |
           set -euo pipefail
-          project=app/iGenticDiagnostics/iGenticDiagnosticsMLX.xcodeproj
-          derived="${RUNNER_TEMP}/iGenticMLXPreview"
+          case "$MLX_VARIANT" in
+            preview) project=app/iGenticDiagnostics/iGenticDiagnosticsMLX.xcodeproj ;;
+            primary) project=app/iGenticDiagnostics/iGenticDiagnosticsMLXPrimary.xcodeproj ;;
+            *) exit 1 ;;
+          esac
+          plutil -lint "$project/project.pbxproj"
+          derived="${RUNNER_TEMP}/iGenticMLX-${MLX_VARIANT}"
           xcodebuild -project "$project" -scheme iGenticDiagnostics \
             -configuration Debug -sdk iphoneos -destination 'generic/platform=iOS' \
             -derivedDataPath "$derived" -jobs 2 \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
           app="$derived/Build/Products/Debug-iphoneos/iGenticDiagnostics.app"
           test -f "$app/iGenticDiagnostics"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = org.example.iGenticDiagnostics.mlxpreview
-          if /usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes' "$app/Info.plist" >/dev/null 2>&1; then
-            echo 'Unexpected URL registration in preview' >&2
-            exit 1
-          fi
+          python3 scripts/validate_native_mlx_build.py "$MLX_VARIANT" "$app/Info.plist"
           test "$(lipo -archs "$app/iGenticDiagnostics")" = arm64
-          git diff --exit-code -- app/iGenticDiagnostics/iGenticDiagnostics.xcodeproj
+          git diff --exit-code -- app/iGenticDiagnostics/iGenticDiagnostics.xcodeproj app/iGenticDiagnostics/iGenticDiagnostics/Info.plist
