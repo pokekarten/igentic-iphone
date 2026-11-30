@@ -1,5 +1,145 @@
 # iGentic final physical acceptance — 2026-11-30
 
+## Current status — 2026-12-01
+
+**SIGNED COMBINED BUILD PREPARED; PHYSICAL ACCEPTANCE NOT TESTED.**
+This dated update supersedes the earlier missing-V5, unsigned-combined-build
+and cancelled-CodeQL blockers. The 30 November report below remains historical.
+
+### Evidence and identity
+
+- Live GitHub readback before this documentation-only update: PR #436 was
+  Draft/open and mergeable, product head `bb810a133d383c5f9156f82e64301e871eec9855`,
+  tree `5e39e4f6b0703693d21dc2d58551841b0ab08943`, main `0ec6d2028711572b3da828194471a788790b61d8`.
+  V5 is included (second parent `46f31633f9331c961c5981910ca5f7fb30b6868c`).
+  All 20 check runs succeeded on that head, including
+  [both unsigned native MLX builds](https://github.com/pokekarten/igentic-iphone/actions/runs/46525422067),
+  Swift Linux/macOS, base-app simulator and CodeQL.
+  This is evidence for the named product head, not an assertion that checks
+  for a later documentation commit have completed.
+- The owner-supplied 1 December local Mac result reports a successfully built
+  and signed ARM64 MLX Primary executable from that exact product source,
+  existing primary bundle identity, build 2, local signature/profile checks
+  passed; executable SHA-256:
+  `ae10b9f4849d6b4d80126447d329d5420c78212f15e59f4797e2c4c9a533301f`.
+  The repository reviewer has not independently accessed the signed artifact
+  or raw local logs. This is a reported local build result, not a device result.
+- Reported USB/CoreDevice connection and Developer Mode active. iGentic,
+  Model Lab and MLX Preview remain installed at build 1. Build 2 has not
+  been installed or launched; no export, backup, deletion or system write.
+
+| Check | Status | Evidence / next action |
+| --- | --- | --- |
+| Exact product source, V5 and CI | PASS | Live GitHub, 20/20 for named head |
+| Combined signed build 2 | PASS | Owner-supplied local build/signature/profile result only |
+| USB readiness | PASS | Reported local discovery only |
+| Verified backup / recovery | BLOCKED | No verified backup; only metadata inventory authorized; no approved export or alternative recovery route |
+| Install and actual foreground launch of build 2 | NOT_TESTED | Install is blocked by the unsatisfied owner condition; no attempt |
+| Local agent, Foundation Models, Qwen inference and migration | NOT_TESTED | No new device execution |
+| App Shortcuts metadata on signed build 2 | NOT_TESTED | Local warning needs target-specific artifact inspection |
+| App Intents, Siri, Shortcuts, ChatGPT extension and actual authenticated return | NOT_TESTED | Separate physical checks |
+| Reminder draft/cancel and real write/readback | NOT_TESTED | Real write also needs applicable existing security gates and specific owner approval |
+| Preview retirement | NOT_TESTED | Retain both other apps until replacement and recoverability established |
+| Swift CodeQL execution | PASS | Current product head; coverage limitations below |
+| Main enforcement / independent review / merge | BLOCKED | #286, #287, review and owner decision open |
+
+### App Shortcuts: investigate the artifact, not the whole build
+
+The provider `iGenticDiagnosticsShortcuts` is guarded by
+`#if !IGENTIC_LOCAL_MLX_PREVIEW` in the app wrapper. The generator sets
+`IGENTIC_LOCAL_MLX_PRIMARY` for primary, not the preview flag.
+The exact-head hosted primary build (Xcode 27.1,
+[job](https://github.com/pokekarten/igentic-iphone/actions/runs/46525422067/job/142225030830))
+wrote `Metadata.appintents` and copied AppIntents SSU YAML; the preview
+[job](https://github.com/pokekarten/igentic-iphone/actions/runs/46525422067/job/142225030153)
+wrote metadata but explicitly skipped training with “No AppShortcuts found”.
+The base simulator UI runner also skipped that training. Thus the reported
+local message is expected for preview/runner but an unexplained difference
+if emitted by the actual primary app target. Do not equate typed App Intents
+with featured App Shortcuts or system registration. On the Mac, inspect the
+existing signed build's exact target/project, effective primary/preview flags,
+`Metadata.appintents/extract.actionsdata` and SSU metadata privately. Use
+`python3 scripts/shortcuts/status_loop_factory.py --metadata <metadata-file>`
+for the typed status-loop contract only; it does not prove featured shortcuts.
+If the primary provider is missing, isolate the extraction/configuration
+defect and correct it before claiming Siri/Shortcuts PASS. No blanket rebuild
+or shortcut import based on the warning alone.
+
+### Proportionate recovery decision (owner action, no device changes here)
+
+The owner's in-place-install consent remains conditional on verified backup;
+metadata-only consent does not authorize exporting app contents. A compatible
+identity normally preserves the sandbox, but is not a recovery guarantee.
+Agree one private, targeted recovery plan:
+
+- Primary settings, local task/replay journals and unique preferences:
+  authorize a supported private backup/export with sufficient storage and
+  verify independent readable recovery of the selected categories; preserve
+  Keychain/session state in place, never transplant it across apps.
+- Pinned model weights: separate verified, replaceable exact revisions from
+  unique/partial files. The [Model Center documentation](../architecture/NATIVE_MODEL_CENTER_V1.md)
+  explicitly excludes the model root from ordinary backup. A cloud-only
+  folder is not an offline copy. Reuse an independently verified resident
+  copy or verify a re-download/reimport path for needed pins; do not claim
+  recovery from a catalog entry or URL alone. Prioritize Qwen3 0.6B.
+- Measurements, research results and unique downloads: keep Model Lab and
+  Preview untouched initially. Before later retirement, separately authorize
+  and verify recoverable copies of unique data, or explicitly decide that
+  specific data are disposable. No blanket duplication of all eleven pins.
+
+Use the existing read-only `scripts/verify_local_migration_copy.py` on
+authorized stable exports/independent copies and the pinned model verifier
+for actual weights. Equality is not proof of export completeness or iOS
+restore. Verify scope and a meaningful restore/read test where supported;
+otherwise disclose the residual limitation and obtain an explicit revised
+owner decision. Two external copies/drives are not an automatic new gate;
+a proportional private recovery route may suffice if verified and approved.
+No export or restore attempted here.
+
+### Security and integration
+
+- The historical cancelled Swift job was on report head `55e4a8a`
+  ([job](https://github.com/pokekarten/igentic-iphone/actions/runs/46499036258/job/142131656374));
+  the earlier product head `3b8b1a5` actually has successful Swift CodeQL.
+  Old cancelled-job logs are unavailable (404), and step details empty:
+  exact cause cannot be established. Do not infer a product defect or restart
+  that old run. Subsequent `78a64f6` and combined `bb810a1` succeeded.
+  Current [Swift log](https://github.com/pokekarten/igentic-iphone/actions/runs/46525410485/job/142224998801)
+  confirms SARIF upload, with two failed autobuild attempts (Xcode 26.6 /
+  missing resource bundle; implicit MLXProbe macOS 10.13 vs dependencies
+  requiring 13/14). PR diff truncated at 300 files, per-file coverage not
+  enabled; no complete-coverage/zero-alert claim. Alert API is inaccessible
+  through this integration. Independent reviewer should examine findings and
+  coverage; existing manual Xcode 27 workflow is available for targeted
+  review if needed.
+- Live main protected=false, rulesets=[]; detailed protection API denied
+  (403). Seven COMMENTED reviews, no APPROVED independent review.
+  #286 requires owner-admin activation and verification of default-branch
+  PR/required exact trusted `commit-email-privacy` enforcement, restricted
+  bypass, force-push and deletion; base workflow already exists and passes.
+  #287 explicitly waits for #286, a bounded trusted-base scanner change,
+  real post-merge event proof, then mandatory status enforcement. No new PR
+  or settings changes here.
+- The one-active-PR ordering and requirement to finish #287 before #436
+  release can cause a process deadlock. Ask the owner/reviewer to decide
+  explicit sequencing (separate source integration from real-action/release
+  enablement only if the existing admission requirements are formally
+  reconciled). Do not silently relax actual security gates or merge now.
+  Neither issue is a technical prerequisite to nonwriting local smoke.
+
+**Next:** owner approves a concrete private backup/recovery scope and
+destination (or explicitly revises the existing condition after risk review);
+Mac verifies recovery and existing signed artifact metadata, then requests
+the applicable in-place installation approval. Reuse build 2 if still
+compatible and valid. Observe actual launch, local agent, then independent
+model/Siri/ChatGPT checks. Preserve other apps initially. In parallel,
+owner-admin can resolve #286 and arrange review/ordering of #287. No new
+implementation PR, device operation, permission change or merge in this update.
+
+---
+
+## Historical report — 2026-11-30
+
 ## Decision
 
 **NOT READY – REMAINING BLOCKERS.** The PR's ordinary CI and hosted simulator
