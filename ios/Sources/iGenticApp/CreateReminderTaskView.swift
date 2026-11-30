@@ -48,12 +48,12 @@ public struct CreateReminderTaskView: View {
             Section("Erinnerungsentwurf") {
                 TextField("Was soll ich dich erinnern?", text: $instruction, axis: .vertical)
                     .accessibilityIdentifier("reminder-instruction-input")
-                Button(generatingProposal ? "Vorschlag wird lokal erstellt …" : "Lokal mit Apple-Modell vorschlagen") {
+                Button(generatingProposal ? "Vorschlag wird lokal erstellt …" : "Lokal vorschlagen") {
                     proposeLocally()
                 }
                 .disabled(terminalOrBusy)
                 .accessibilityIdentifier("reminder-local-proposal")
-                Text("Der Vorschlag füllt nur die bearbeitbaren Felder aus. Er erstellt nichts und ersetzt nicht deine Prüfung.")
+                Text("Der Vorschlag füllt nur die bearbeitbaren Felder aus. Er erstellt nichts und ersetzt nicht deine Prüfung. Ohne KI: Erinnerung: JJJJ-MM-TT HH:mm | Titel")
                     .font(.footnote)
                 TextField("Titel", text: $title, axis: .vertical)
                     .accessibilityIdentifier("reminder-title-input")
@@ -69,7 +69,7 @@ public struct CreateReminderTaskView: View {
                 Text("Verwendet die Standardliste von Apple Erinnerungen. Ein Wechsel der Standardliste nach der Freigabe stoppt die Ausführung.")
                 Toggle("Synchronisierte Standardliste zulassen", isOn: $allowSyncedStore)
                     .disabled(terminalOrBusy)
-                Text("Dein Auftrag wird für den Vorschlag ausschließlich an Apples lokales Systemmodell auf diesem Gerät gegeben. Titel und Zeitpunkt werden erst nach deiner Freigabe in die Standardliste geschrieben; eine synchronisierte Liste kann sie über deinen eingerichteten Account, etwa iCloud, übertragen.")
+                Text("Ein Auftrag im exakten Format wird ohne KI verarbeitet. Andere Vorschläge werden ausschließlich mit Apples lokalem Systemmodell auf diesem Gerät erstellt. Titel und Zeitpunkt werden erst nach deiner Freigabe in die Standardliste geschrieben; eine synchronisierte Liste kann sie über deinen eingerichteten Account, etwa iCloud, übertragen.")
                     .font(.footnote)
             }
             Section("Zugriff auf Erinnerungen") {
@@ -161,7 +161,7 @@ public struct CreateReminderTaskView: View {
                 instruction: text,
                 trustedDataClassification: DataClassification(
                     level: .contextualPrivateData,
-                    reason: "User-entered reminder instruction, processed by the on-device system model."
+                    reason: "User-entered reminder instruction, processed only on this device."
                 ),
                 timeZoneIdentifier: zone
             )

@@ -9,6 +9,7 @@ final class ReminderDraftProposalFeedbackTests: XCTestCase {
             (.titleRejected, "Titel"),
             (.invalidLocalDate, "Datum und Uhrzeit"),
             (.dateNotFuture, "Zukunft"),
+            (.invalidExplicitFormat, "JJJJ-MM-TT"),
             (nil, "manuell")
         ]
         let messages = cases.map { reason, expected in

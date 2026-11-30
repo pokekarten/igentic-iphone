@@ -13,6 +13,8 @@ package enum ReminderDraftProposalFeedback {
             "Der vorgeschlagene Zeitpunkt ist ungültig oder bei einer Zeitumstellung nicht eindeutig. Bitte wähle Datum und Uhrzeit."
         case .dateNotFuture:
             "Der vorgeschlagene Zeitpunkt liegt nicht in der Zukunft. Bitte wähle einen späteren Zeitpunkt."
+        case .invalidExplicitFormat:
+            "Bitte nutze das genaue Format: Erinnerung: JJJJ-MM-TT HH:mm | Titel."
         case nil:
             "Der Modellvorschlag war nicht eindeutig oder nicht gültig. Bitte den Entwurf manuell ausfüllen."
         }

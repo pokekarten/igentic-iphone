@@ -78,7 +78,7 @@ public enum ReminderDraftProposalOutcome: Equatable, Sendable {
 
 /// Content-free diagnostics; never contains model output or user input.
 public enum ReminderDraftRejectionReason: String, Equatable, Sendable {
-    case abstained, titleRejected, invalidLocalDate, dateNotFuture
+    case abstained, titleRejected, invalidLocalDate, dateNotFuture, invalidExplicitFormat
 }
 
 public struct ReminderDraftProposalAssessment: Equatable, Sendable {
@@ -143,26 +143,31 @@ public struct ReminderDraftProposalService: Sendable {
             baseClassification: trustedDataClassification,
             detectorResult: detection
         )
-        let request = LocalModelRequest(
-            capability: .structuredProposal,
-            dataSensitivity: classification.level,
-            allowedExecutionKinds: [.system]
-        )
-        guard runtime.assess(request).isAccepted else { return .init(.modelUnavailable) }
-
-        let context = ReminderProposalTemporalContext(
-            now: now,
-            timeZoneIdentifier: timeZoneIdentifier
-        )
         let candidate: ReminderIntentCandidate
-        do {
-            candidate = try await generator.generate(
-                instruction: trimmed,
-                temporalContext: context
+        // The explicit format is a deterministic route, not a model hint.
+        // Malformed explicit requests never fall through to inference.
+        if let prefix = ["Erinnerung:", "Reminder:"].first(where: { trimmed.hasPrefix($0) }) {
+            let fields = trimmed.dropFirst(prefix.count).split(separator: "|", omittingEmptySubsequences: false)
+            guard fields.count == 2,
+                  let parts = Self.explicitDateParts(String(fields[0]).trimmingCharacters(in: .whitespaces)) else {
+                return .init(.invalidProposal, reason: .invalidExplicitFormat)
+            }
+            candidate = .init(actionName: "reminder.create", title: String(fields[1]),
+                              year: parts[0], month: parts[1], day: parts[2], hour: parts[3], minute: parts[4])
+        } else {
+            let request = LocalModelRequest(
+                capability: .structuredProposal,
+                dataSensitivity: classification.level,
+                allowedExecutionKinds: [.system]
             )
-        } catch {
-            // Do not surface framework errors; they may include user content.
-            return .init(.generationFailed)
+            guard runtime.assess(request).isAccepted else { return .init(.modelUnavailable) }
+            let context = ReminderProposalTemporalContext(now: now, timeZoneIdentifier: timeZoneIdentifier)
+            do {
+                candidate = try await generator.generate(instruction: trimmed, temporalContext: context)
+            } catch {
+                // Do not surface framework errors; they may include user content.
+                return .init(.generationFailed)
+            }
         }
 
         // Some providers may return normally after cancellation. Their output
@@ -201,6 +206,15 @@ public struct ReminderDraftProposalService: Sendable {
         }
 
         return .init(.proposed(ReminderDraftProposal(title: title, due: due)))
+    }
+
+    private static func explicitDateParts(_ text: String) -> [Int]? {
+        // ASCII digits, exact Gregorian field widths and separators only.
+        guard text.range(of: #"\A[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}\z"#,
+                         options: .regularExpression) != nil else { return nil }
+        let fields = text.split(whereSeparator: { $0 == "-" || $0 == " " || $0 == ":" })
+        let parts = fields.compactMap { Int($0) }
+        return parts.count == 5 ? parts : nil
     }
 }
 
