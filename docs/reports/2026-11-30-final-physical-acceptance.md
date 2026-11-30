@@ -315,7 +315,9 @@ the historical 2026-11-30 observations above.
   view navigation. The `iphone_*` UI session attempt returned `backendFailed`
   and was stopped without retry. MobileCLI screen/accessibility tools were
   unavailable because their on-device agent is not installed; no extra app was
-  installed to provide it.
+  installed to provide it. Separately, a local CoreDevice screenshot after the
+  fixed smoke showed the app's visible **Explore / Local discovery** screen.
+  The screenshot remained private and was not committed or uploaded.
 
 ### Current acceptance matrix
 
@@ -327,7 +329,8 @@ the historical 2026-11-30 observations above.
 | App process launch | PASS | CoreDevice launch plus independent process observation |
 | Own-app restart | PASS | Terminated only iGentic, relaunched same bundle, rechecked installed build 2 and observed process |
 | Fixed physical Diagnostics/Discovery route | PASS | Physical MCP smoke action and fresh app-owned receipt; no private content returned |
-| General visual/accessibility UI, restart and settings retention | NOT_TESTED | No screenshot/accessibility session; no app-container inspection was authorized |
+| Visible Explore screen | PASS | Private CoreDevice screenshot showed iGentic's Explore / Local discovery view; image was not published |
+| Broader visual/accessibility UI and settings retention | NOT_TESTED | No accessibility tree, remaining screens or before/after settings comparison; no app-container inspection was authorized |
 | Featured App Shortcut build metadata | FAIL | Swift constant metadata contains `iGenticDiagnosticsShortcuts` and its phrases; `IGENTIC_LOCAL_MLX_PRIMARY` is active and the Preview flag is absent. However, the local signed Debug app has no `Metadata.appintents/extract.actionsdata`, and Xcode's training step reported “No AppShortcuts found - Skipping.” This is a local metadata extraction failure, not proof that physical Shortcuts discovery failed. The Debug executable is a small stub while app code is in `.debug.dylib`; that is a plausible cause, not yet proven. |
 | Physical Shortcuts/Siri dispatch | NOT_TESTED | Requires actual system discovery/invocation; the fixed MCP route is not an App Intent test |
 | Foundation Models, Qwen/MLX inference, ChatGPT return, reminder draft/write, full Agent Loop | NOT_TESTED | No model or system write was run; no reminder was created |
