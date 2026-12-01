@@ -17,6 +17,7 @@ extension MLXProbe {
             let model = try await LLMModelFactory.shared.loadContainer(from: directory, using: LabLocalTokenizerLoader())
             let fixtures = try MixedDecisionWire.fixtures()
             var accepted = 0, correct = 0
+            var streamRejected = 0, missingCompletion = 0, nonNaturalStop = 0, wireRejected = 0
             for (request, expected) in fixtures {
                 try Task.checkCancellation()
                 guard !ProcessInfo.processInfo.isLowPowerModeEnabled, LargeModelPreflight.canContinue() else { throw MixedProbeFailure.resources }
@@ -37,13 +38,17 @@ extension MLXProbe {
                 }
                 try Task.checkCancellation()
                 guard !ProcessInfo.processInfo.isLowPowerModeEnabled, LargeModelPreflight.canContinue() else { throw MixedProbeFailure.resources }
-                if !invalid, let completion, case .stop = completion.stopReason,
-                   let choice = try? MixedDecisionWire.decode(.init(text: text, generatedTokens: completion.generationTokenCount, endedNaturally: true), for: request) {
-                    accepted += 1
-                    if choice == expected { correct += 1 }
-                }
+                guard !invalid else { streamRejected += 1; continue }
+                guard let completion else { missingCompletion += 1; continue }
+                guard case .stop = completion.stopReason else { nonNaturalStop += 1; continue }
+                guard let choice = try? MixedDecisionWire.decode(
+                    .init(text: text, generatedTokens: completion.generationTokenCount, endedNaturally: true),
+                    for: request
+                ) else { wireRejected += 1; continue }
+                accepted += 1
+                if choice == expected { correct += 1 }
             }
-            return "Qwen: Format \(accepted)/\(fixtures.count), erwartete Entscheidung \(correct)/\(fixtures.count). Nur synthetische Stichprobe; keine automatische Modellfreigabe."
+            return "Qwen: Format \(accepted)/\(fixtures.count), erwartete Entscheidung \(correct)/\(fixtures.count). Ablehnungen: Stream \(streamRejected), Abschluss fehlt \(missingCompletion), vorzeitiges Ende \(nonNaturalStop), Antwortvertrag \(wireRejected). Nur synthetische Stichprobe; keine automatische Modellfreigabe."
         }
     }
 }

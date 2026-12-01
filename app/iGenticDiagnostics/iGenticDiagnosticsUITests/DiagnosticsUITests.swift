@@ -34,10 +34,9 @@ final class DiagnosticsUITests: XCTestCase {
     @MainActor
     func testChatGPTHandoffOpensPreviewWithoutAutomaticNavigation() {
         let app = XCUIApplication()
-        app.activate()
-        // An earlier URL test can leave its preview presented in the warm app.
-        let closePreview = app.buttons["Schließen"]
-        if closePreview.exists { closePreview.tap() }
+        // Start from a fresh process. The previous URL test can leave a sheet
+        // on the warm app, whose accessibility tree may stall during activation.
+        app.launch()
         // Initial setup still needs the owner's local confirmation.
         let confirm = app.buttons["Confirm and continue"]
         if confirm.waitForExistence(timeout: 10) { confirm.tap() }
