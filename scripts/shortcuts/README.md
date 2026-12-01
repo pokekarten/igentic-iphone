@@ -64,3 +64,40 @@ The display action requests local presentation only, not another native
 read or external transfer. Its plist encoding and output visibility still
 need Apple signing, supported import and physical verification. The local
 Setup Manager does not prepare or publish this optional variant.
+
+## Inspect the existing iPhone library entry without running it
+
+After a tap with no new journal ID, do not tap Play again. Open only the
+known entry on the iPhone using Apple's documented navigation URL:
+
+    shortcuts://open-shortcut?name=iGentic%20Status-Loop%20Zwei-Schritt%20Test
+
+[Apple: open a specific shortcut](https://support.apple.com/de-de/guide/shortcuts/apda283236d7/ios).
+Check the exact title and editor before interacting; stop if the wrong entry,
+a permission prompt, or an inaccessible editor is shown. Do not edit or save
+changes. Inspect all five actions against the generated candidate: Start
+(the installed app identity), Get Dictionary from Start output, Get Value
+for `taskId` from that dictionary, Advance with the extracted Magic Variable
+as text and fixed `status.read`, and Advance with the same variable and fixed
+`finish`. Both `finishAfterRead` switches must be off. A count of five or a
+matching name is insufficient. Verify the variable's source, not its label.
+If the editor cannot establish the binding, record it as unverified. A Mac
+`shortcuts view` may inspect a synchronized copy, not prove iPhone identity.
+
+Only with separate owner consent, the editor's supported Export File option
+can save just this entry privately. Apple sharing may submit a copy for
+validation or include contact information; do not create an iCloud sharing
+link or publish the export. A signed wrapper need not be a directly readable
+plist. Compare decoded action semantics only if a readable representation is
+available through supported means; otherwise retain editor-only evidence.
+Keep the existing library intact; no database extraction or reimport.
+
+After an explicit owner-authorized single local-only run, compare the targeted
+own-app journal before/after (no concurrent status runs). An unchanged ID is
+unknown, a new pending ID is not a completion, and `readAttempted` is uncertain.
+For a finished new ID, check the creation time against the attempt window and
+call `iphone_shortcut_result` with that exact ID. An old ID, even if its own
+historical lookup succeeds, cannot prove this attempt. If the Shortcut exposes
+a return value, require its task ID to agree; journal correlation alone does
+not prove the result was displayed or that Siri/ChatGPT executed the Shortcut.
+No automatic retry, no personal data output and no reminder write.

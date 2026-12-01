@@ -64,6 +64,15 @@ def status_target(items, name):
     return matches[0][0] if len(matches) == 1 else None
 
 
+def reject_duplicate_members(pairs):
+    value = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError('invalidJournal')
+        value[key] = item
+    return value
+
+
 def valid_journal(value):
     if (not isinstance(value, dict) or set(value) != {'schema', 'id', 'createdAt', 'stage'}
             or type(value['schema']) is not int or value['schema'] != 1
@@ -111,7 +120,9 @@ def journal(device, folder):
                   '--destination', str(dest)], folder)
     if not dest.is_file() or dest.stat().st_size > 512:
         raise ValueError('invalidJournal')
-    return valid_journal(json.loads(dest.read_text()))
+    # Reject ambiguous baseline as well as result journals before any decision
+    # to dispatch. The independent MCP lookup also rejects duplicate members.
+    return valid_journal(json.loads(dest.read_text(), object_pairs_hook=reject_duplicate_members))
 
 
 def app(device, bundle, folder):

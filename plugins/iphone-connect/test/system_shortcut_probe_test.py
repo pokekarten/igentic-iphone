@@ -1,6 +1,8 @@
 import importlib.util
 from pathlib import Path
 import unittest
+import tempfile
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('system_shortcut_probe',
     Path(__file__).resolve().parents[1] / 'scripts' / 'system-shortcut-probe.py')
@@ -45,6 +47,28 @@ class TestSystemShortcut(unittest.TestCase):
                     {**x,'stage':'unknown'},{**x,'extra':'private'}]:
             with self.assertRaises((ValueError,TypeError)):
                 probe.valid_journal(bad)
+
+    def test_journal_rejects_duplicate_members_before_dispatch(self):
+        wire = '{"schema":1,"id":"11111111-1111-4111-8111-111111111111","createdAt":1000,"stage":"finished"}'
+        ambiguous = [
+            wire.replace('"stage":"finished"', '"stage":"readAttempted","stage":"finished"'),
+            wire.replace('"stage":"finished"', '"st\\u0061ge":"awaitingFinish","stage":"finished"'),
+            wire.replace('"id":', '"id":"22222222-2222-4222-8222-222222222222","id":'),
+            wire.replace('"createdAt":1000', '"createdAt":0,"createdAt":1000'),
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            for payload in [*ambiguous, wire]:
+                def fake_core(device, args, folder):
+                    if args[0] == 'info':
+                        return {'files': [{}]}
+                    Path(args[args.index('--destination') + 1]).write_text(payload)
+                    return {}
+                with self.subTest(payload=payload), patch.object(probe, 'core', side_effect=fake_core):
+                    if payload == wire:
+                        self.assertEqual(probe.journal('synthetic', folder)['stage'], 'finished')
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'invalidJournal'):
+                            probe.journal('synthetic', folder)
 
 if __name__ == '__main__':
     unittest.main()
