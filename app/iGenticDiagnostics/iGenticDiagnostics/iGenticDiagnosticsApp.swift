@@ -133,6 +133,20 @@ struct iGenticDiagnosticsApp: App {
             }
             #if DEBUG
             .task {
+                let arguments = ProcessInfo.processInfo.arguments
+                let seed = arguments.contains("--igentic-restart-seed")
+                let recover = arguments.contains("--igentic-restart-recover")
+                guard seed != recover else { return }
+                do {
+                    let result = try await PhysicalDiagnosticRestartSmoke.run(recover: recover)
+                    print("RESTART_PROBE=\(result)")
+                } catch {
+                    print("RESTART_PROBE=failed")
+                }
+            }
+            #endif
+            #if DEBUG
+            .task {
                 guard ProcessInfo.processInfo.arguments.contains("--igentic-deterministic-acceptance") else { return }
                 let report = await AgentLoopLocalDiagnosticWorkflow.runDeterministicOnDevice()
                 print("DETERMINISTIC_ACCEPTANCE=\(report.outcome.rawValue); turns=\(report.modelTurns); steps=\(report.steps.map(\.rawValue).joined(separator: ",")); reportPrepared=\(report.localReport != nil)")

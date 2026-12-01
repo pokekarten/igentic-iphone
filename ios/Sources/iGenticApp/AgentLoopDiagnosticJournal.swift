@@ -252,3 +252,42 @@ final class AgentLoopDiagnosticJournal {
                      attemptID: state.id)
     }
 }
+
+#if DEBUG && os(iOS)
+/// Process-restart acceptance on an isolated fixture journal, never the owner's queue.
+@MainActor
+public enum PhysicalDiagnosticRestartSmoke {
+    public static func run(recover: Bool) async throws -> String {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("iGentic-restart-smoke-v1", isDirectory: true)
+        let journal = AgentLoopDiagnosticJournal(url: root.appendingPathComponent("checkpoint.json"))
+        if !recover {
+            guard try journal.snapshot() == nil else { return "fixture-already-exists" }
+            _ = try await journal.run(goal: .basic) { checkpoint in
+                do { try checkpoint([.readStatus]) }
+                catch { return .init(outcome: .failed, steps: [], modelTurns: 0, localReport: nil) }
+                print("RESTART_PROBE=checkpoint-ready")
+                try? await Task.sleep(for: .seconds(30))
+                return .init(outcome: .failed, steps: [], modelTurns: 0, localReport: nil)
+            }
+            return "interruption-not-observed"
+        }
+
+        guard let interrupted = try journal.snapshot(), interrupted.stage == .running,
+              interrupted.goal == .basic, interrupted.steps == [.readStatus] else { return "missing-checkpoint" }
+        do {
+            _ = try await journal.run(goal: .basic) { _ in
+                .init(outcome: .failed, steps: [], modelTurns: 0, localReport: nil)
+            }
+            return "implicit-restart-not-rejected"
+        } catch AgentLoopDiagnosticJournal.Failure.recoveryRequired {}
+        let report = try await journal.run(goal: .basic, restartID: interrupted.id) { checkpoint in
+            await AgentLoopLocalDiagnosticWorkflow.runDeterministicOnDevice(goal: .basic, checkpoint: checkpoint)
+        }
+        guard let completed = try journal.snapshot(), completed.stage == .completed,
+              completed.id != interrupted.id, completed.id == report.attemptID,
+              report.outcome == .completed, report.localReport != nil else { return "recovery-unverified" }
+        try FileManager.default.removeItem(at: root)
+        return "recovered; explicitRestart=true; freshID=true; reportPrepared=true"
+    }
+}
+#endif
