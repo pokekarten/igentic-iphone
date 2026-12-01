@@ -133,6 +133,17 @@ struct iGenticDiagnosticsApp: App {
             }
             #if DEBUG && canImport(FoundationModels)
             .task {
+                guard ProcessInfo.processInfo.arguments.contains("--igentic-apple-workspace-acceptance") else { return }
+                do {
+                    let result = try await AppleMixedWorkspaceSmoke.run()
+                    print("APPLE_WORKSPACE=\(result)")
+                } catch {
+                    print("APPLE_WORKSPACE=failed")
+                }
+            }
+            #endif
+            #if DEBUG && canImport(FoundationModels)
+            .task {
                 guard ProcessInfo.processInfo.arguments.contains("--igentic-apple-decision-acceptance") else { return }
                 guard SystemLanguageModel.default.isAvailable else {
                     print("APPLE_MIXED_DECISION=unavailable")
