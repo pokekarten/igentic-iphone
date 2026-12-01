@@ -1,6 +1,8 @@
 import copy
 import json
 import plistlib
+import stat
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -71,6 +73,32 @@ class ScaffoldTests(unittest.TestCase):
                     self.assertEqual(report["metadataReady"], code == 0)
                     self.assertFalse(report["candidateCreated"])
                     self.assertFalse(report["physicalVerified"])
+
+    def test_candidate_cli_publishes_private_file_without_overwrite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp) / "fixture.app"
+            metadata = app / "Metadata.appintents" / "extract.actionsdata"
+            metadata.parent.mkdir(parents=True)
+            metadata.write_text(json.dumps(fixture()))
+            target = Path(tmp) / "candidate.shortcut"
+            argv = ["scaffold", "--app", str(app), "--output", str(target)]
+            with patch("sys.argv", argv), patch("status_loop_factory.app_identity",
+                    return_value=("example.test", "AAAAAAAAAA")), patch("builtins.print") as output:
+                self.assertEqual(scaffold.main(), 0)
+                report = json.loads(output.call_args.args[0])
+                self.assertTrue(report["candidateCreated"])
+                self.assertFalse(report["modelIncluded"])
+                self.assertFalse(report["receiverIncluded"])
+                self.assertFalse(report["physicalVerified"])
+                original = target.read_bytes()
+                self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+                self.assertEqual(plistlib.loads(original), scaffold.workflow(fixture(), "example.test", "AAAAAAAAAA"))
+                self.assertEqual(scaffold.main(), 2)
+                self.assertEqual(target.read_bytes(), original)
+                target.unlink()
+                with patch("status_loop_factory.app_identity", side_effect=subprocess.CalledProcessError(1, "codesign")):
+                    self.assertEqual(scaffold.main(), 2)
+                    self.assertFalse(target.exists())
 
 
 if __name__ == "__main__":
