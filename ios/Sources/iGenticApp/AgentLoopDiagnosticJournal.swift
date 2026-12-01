@@ -8,6 +8,7 @@ import Glibc
 /// Metadata only. No observation, prompt, approval, credential or action payload.
 struct AgentLoopDiagnosticCheckpoint: Codable, Equatable, Sendable {
     enum Stage: String, Codable, Sendable { case queued, running, completed, stopped }
+    enum FinishStop: String, Codable, Sendable { case cancelled, expired }
     struct Ticket: Codable, Equatable, Sendable {
         let id: UUID
         let goal: AgentLoopDiagnosticGoal
@@ -19,6 +20,9 @@ struct AgentLoopDiagnosticCheckpoint: Codable, Equatable, Sendable {
     var stage: Stage
     // Optional field preserves canonical decoding of existing v1 journals.
     var pending: [Ticket]? = nil
+    // Distinguish a controlled stop after the final checkpoint from an
+    // interrupted attempt abandoned by the owner. Older v1 records omit it.
+    var finishStop: FinishStop? = nil
 
     var queuedTickets: [Ticket] {
         (stage == .queued ? [Ticket(id: id, goal: goal)] : []) + (pending ?? [])
@@ -31,8 +35,14 @@ struct AgentLoopDiagnosticCheckpoint: Codable, Equatable, Sendable {
         case .completed:
             return report.outcome == .completed && report.localReport?.isEmpty == false
         case .stopped:
-            // An abandoned attempt may retain a finish checkpoint without a receipt.
-            return !steps.contains(.finish) && report.outcome != .completed && report.localReport == nil
+            guard report.outcome != .completed, report.localReport == nil else { return false }
+            if steps.contains(.finish) {
+                // The checkpoint alone is not a receipt. Only the persisted
+                // explicit late-stop reason can correlate a terminal report.
+                guard let finishStop, report.modelTurns == 0 || report.modelTurns == steps.count else { return false }
+                return report.outcome.rawValue == finishStop.rawValue
+            }
+            return finishStop == nil
         case .queued, .running:
             return false
         }
@@ -50,6 +60,7 @@ struct AgentLoopDiagnosticCheckpoint: Codable, Equatable, Sendable {
         if steps.contains(.finish) {
             guard steps.last == .finish, Set(steps.dropLast()) == Set(reads) else { return false }
         }
+        guard finishStop == nil || (stage == .stopped && steps.last == .finish) else { return false }
         return stage != .completed || steps.last == .finish
     }
 }
@@ -243,7 +254,15 @@ final class AgentLoopDiagnosticJournal {
                   report.modelTurns == 0 || report.modelTurns == state.steps.count else { throw Failure.invalid }
             state.stage = .completed
         } else {
-            guard report.localReport == nil, !state.steps.contains(.finish) else { throw Failure.invalid }
+            guard report.localReport == nil else { throw Failure.invalid }
+            if state.steps.contains(.finish) {
+                // The real workflow checks cancellation/deadline once more
+                // after persisting finish. Preserve that checkpoint, but
+                // never publish observations or treat this as completion.
+                guard let reason = AgentLoopDiagnosticCheckpoint.FinishStop(rawValue: report.outcome.rawValue),
+                      report.modelTurns == 0 || report.modelTurns == state.steps.count else { throw Failure.invalid }
+                state.finishStop = reason
+            }
             state.stage = .stopped
         }
         try save(state)

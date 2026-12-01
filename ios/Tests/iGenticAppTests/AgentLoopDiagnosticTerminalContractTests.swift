@@ -9,6 +9,78 @@ final class AgentLoopDiagnosticTerminalContractTests: XCTestCase {
         return (dir, AgentLoopDiagnosticJournal(url: dir.appendingPathComponent("journal.json")))
     }
 
+    @MainActor func testLateStopIsTerminalAndDoesNotBlockNextQueuedTask() async throws {
+        for expected: AgentLoopDiagnosticReport.Outcome in [.expired, .cancelled] {
+            let (dir, journal) = try fixture()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let first = try journal.enqueue(goal: .basic)
+            let second = try journal.enqueue(goal: .extended)
+            let result = try await Task { @MainActor in
+                var age = 1.0
+                return try await journal.run(goal: .basic, queuedID: first) { checkpoint in
+                    await AgentLoopLocalDiagnosticWorkflow.runDeterministic(goal: .basic,
+                        readStatus: { .init(batteryFraction: 0.4, lowPowerModeEnabled: false, osVersion: "27") },
+                        checkModel: { false }, elapsed: { age }, checkpoint: { steps in
+                            try checkpoint(steps)
+                            if steps.last == .finish {
+                                if expected == .expired { age = 60 }
+                                else { withUnsafeCurrentTask { $0?.cancel() } }
+                            }
+                        })
+                }
+            }.value
+            XCTAssertEqual(result.outcome, expected)
+            XCTAssertNil(result.localReport)
+            XCTAssertEqual(result.attemptID, first)
+            XCTAssertEqual(result.steps, [.readStatus, .checkModel, .finish])
+            let reopened = AgentLoopDiagnosticJournal(url: dir.appendingPathComponent("journal.json"))
+            let saved = try XCTUnwrap(reopened.snapshot())
+            XCTAssertEqual(saved.stage, .stopped)
+            XCTAssertTrue(saved.matchesTerminalReport(result))
+            XCTAssertEqual(saved.queuedTickets.map(\.id), [second])
+            XCTAssertFalse(saved.matchesTerminalReport(.init(outcome: .completed, steps: result.steps,
+                modelTurns: 0, localReport: "synthetic", attemptID: first)))
+            let other: AgentLoopDiagnosticReport.Outcome = expected == .expired ? .cancelled : .expired
+            XCTAssertFalse(saved.matchesTerminalReport(.init(outcome: other, steps: result.steps,
+                modelTurns: 0, localReport: nil, attemptID: first)))
+            let next = try await reopened.run(goal: .extended, queuedID: second) { _ in
+                .init(outcome: .modelUnavailable, steps: [], modelTurns: 0, localReport: nil)
+            }
+            XCTAssertEqual(next.attemptID, second)
+            XCTAssertFalse(try XCTUnwrap(reopened.snapshot()).matchesTerminalReport(result))
+        }
+    }
+
+    func testFinishStopMetadataCannotTurnAnAbandonedOrInvalidCheckpointIntoReceipt() throws {
+        let id = UUID()
+        let steps: [AgentLoopDiagnosticStep] = [.readStatus, .checkModel, .finish]
+        var saved = AgentLoopDiagnosticCheckpoint(schema: 1, id: id, goal: .basic,
+                                                  steps: steps, stage: .stopped)
+        let report = AgentLoopDiagnosticReport(outcome: .expired, steps: steps,
+            modelTurns: 0, localReport: nil, attemptID: id)
+        // Existing v1 stopped records (including explicit abandonment) stay readable
+        // without becoming proof that a late-stop report was actually persisted.
+        XCTAssertTrue(saved.valid)
+        let oldBytes = try JSONEncoder().encode(saved)
+        XCTAssertFalse(String(decoding: oldBytes, as: UTF8.self).contains("finishStop"))
+        XCTAssertFalse(try JSONDecoder().decode(AgentLoopDiagnosticCheckpoint.self, from: oldBytes)
+            .matchesTerminalReport(report))
+        saved.finishStop = .expired
+        XCTAssertTrue(saved.valid)
+        XCTAssertTrue(saved.matchesTerminalReport(report))
+        XCTAssertFalse(saved.matchesTerminalReport(.init(outcome: .expired, steps: steps,
+            modelTurns: 1, localReport: nil, attemptID: id)))
+        XCTAssertFalse(saved.matchesTerminalReport(.init(outcome: .expired, steps: steps,
+            modelTurns: 0, localReport: "synthetic", attemptID: id)))
+        saved.stage = .running
+        XCTAssertFalse(saved.valid)
+        saved.stage = .completed
+        XCTAssertFalse(saved.valid)
+        saved.stage = .stopped
+        saved.steps = [.readStatus]
+        XCTAssertFalse(saved.valid)
+    }
+
     @MainActor func testCompletedReportRequiresPreparedLocalResult() async throws {
         for payload: String? in [nil, ""] {
             let (dir, journal) = try fixture()
