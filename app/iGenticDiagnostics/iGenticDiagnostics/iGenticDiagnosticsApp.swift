@@ -131,6 +131,13 @@ struct iGenticDiagnosticsApp: App {
                 print(physicalProbeStatus)
                 #endif
             }
+            #if DEBUG
+            .task {
+                guard ProcessInfo.processInfo.arguments.contains("--igentic-deterministic-acceptance") else { return }
+                let report = await AgentLoopLocalDiagnosticWorkflow.runDeterministicOnDevice()
+                print("DETERMINISTIC_ACCEPTANCE=\(report.outcome.rawValue); turns=\(report.modelTurns); steps=\(report.steps.map(\.rawValue).joined(separator: ",")); reportPrepared=\(report.localReport != nil)")
+            }
+            #endif
             #if DEBUG && canImport(FoundationModels)
             .task {
                 guard ProcessInfo.processInfo.arguments.contains("--igentic-apple-workspace-acceptance") else { return }

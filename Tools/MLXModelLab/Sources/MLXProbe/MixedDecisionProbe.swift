@@ -20,6 +20,17 @@ extension MLXProbe {
     }
 
 
+    // Comparison only: accept one exact outer JSON fence in the synthetic
+    // diagnostic, then reapply the unchanged finite wire validator.
+    private static func unfencedJSON(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = "```json\n"
+        let suffix = "\n```"
+        guard trimmed.hasPrefix(prefix), trimmed.hasSuffix(suffix),
+              trimmed.count > prefix.count + suffix.count else { return nil }
+        return String(trimmed.dropFirst(prefix.count).dropLast(suffix.count))
+    }
+
     /// Owner-started, fixed synthetic qualification sample. No real user
     /// prompts, workspace reads, tool execution, automatic qualification or fallback.
     @MainActor
@@ -32,6 +43,7 @@ extension MLXProbe {
             let fixtures = try MixedDecisionWire.fixtures()
             var accepted = 0, correct = 0
             var streamRejected = 0, missingCompletion = 0, nonNaturalStop = 0, wireRejected = 0
+            var fencedValid = 0, fencedCorrect = 0
             var rejectedShapes: [String: Int] = [:]
             for (request, expected) in fixtures {
                 try Task.checkCancellation()
@@ -62,13 +74,21 @@ extension MLXProbe {
                 ) else {
                     wireRejected += 1
                     rejectedShapes[rejectedWireShape(text, tokens: completion.generationTokenCount), default: 0] += 1
+                    if let inner = unfencedJSON(text),
+                       let choice = try? MixedDecisionWire.decode(
+                        .init(text: inner, generatedTokens: completion.generationTokenCount, endedNaturally: true),
+                        for: request
+                       ) {
+                        fencedValid += 1
+                        if choice == expected { fencedCorrect += 1 }
+                    }
                     continue
                 }
                 accepted += 1
                 if choice == expected { correct += 1 }
             }
             let shapes = rejectedShapes.keys.sorted().map { "\($0)=\(rejectedShapes[$0, default: 0])" }.joined(separator: ",")
-            return "Qwen: Format \(accepted)/\(fixtures.count), erwartete Entscheidung \(correct)/\(fixtures.count). Ablehnungen: Stream \(streamRejected), Abschluss fehlt \(missingCompletion), vorzeitiges Ende \(nonNaturalStop), Antwortvertrag \(wireRejected). Kategorien: \(shapes). Nur synthetische Stichprobe; keine automatische Modellfreigabe."
+            return "Qwen: Format \(accepted)/\(fixtures.count), erwartete Entscheidung \(correct)/\(fixtures.count). Ablehnungen: Stream \(streamRejected), Abschluss fehlt \(missingCompletion), vorzeitiges Ende \(nonNaturalStop), Antwortvertrag \(wireRejected). Kategorien: \(shapes). Diagnose mit JSON-Huelle: gueltig \(fencedValid)/\(fixtures.count), korrekt \(fencedCorrect)/\(fixtures.count). Nur synthetische Stichprobe; keine automatische Modellfreigabe."
         }
     }
 }
