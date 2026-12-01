@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Read-only synthetic KI Loop acceptance. Never attests model origin."""
+import argparse
+import json
+import math
+import os
+import re
+import secrets
+import stat
+import uuid
+
+APPLE_EPOCH = 978307200
+MAX_AGE = 1800
+TASK = re.compile(r"Antworte nur mit IGENTIC-CHECK-([A-Z]{8}) und danach einem Leerzeichen und der Summe von ([1-9][0-9]) und ([1-9][0-9])\.")
+
+
+def new_task():
+    marker = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ") for _ in range(8))
+    a, b = (10 + secrets.randbelow(90) for _ in range(2))
+    return f"Antworte nur mit IGENTIC-CHECK-{marker} und danach einem Leerzeichen und der Summe von {a} und {b}."
+
+
+def expected_answer(task):
+    match = TASK.fullmatch(task)
+    if match is None:
+        raise ValueError("synthetic task required")
+    marker, a, b = match.groups()
+    return f"IGENTIC-CHECK-{marker} {int(a) + int(b)}"
+
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate key")
+        result[key] = value
+    return result
+
+
+def read_private_copy(path, limit):
+    # Only small regular files from the separately captured own-app evidence.
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            raise ValueError("invalid evidence file")
+        data = handle.read(limit + 1)
+        if len(data) > limit or len(data) != info.st_size:
+            raise ValueError("invalid evidence size")
+    return data.decode("utf-8")
+
+
+def journal(path):
+    value = json.loads(read_private_copy(path, 32768), object_pairs_hook=unique_object)
+    required = {"id", "createdAt", "task"}
+    if not isinstance(value, dict) or not required <= value.keys() or value.keys() - (required | {"answer", "answeredAt"}):
+        raise ValueError("invalid journal shape")
+    return value
+
+
+def finite_number(value):
+    if type(value) not in (int, float) or not math.isfinite(value):
+        raise ValueError("invalid timestamp")
+    return value
+
+
+def verify(before, after, task, ticket_id, observed, start, dispatch, end):
+    """Return only on matching fresh synthetic evidence; all times are Unix seconds."""
+    expected = expected_answer(task)
+    start, dispatch, end = map(finite_number, (start, dispatch, end))
+    original_id = before["id"]
+    canonical_id = str(uuid.UUID(original_id))
+    if original_id.lower() != canonical_id or ticket_id != canonical_id:
+        raise ValueError("ticket ID mismatch")
+    if after["id"] != original_id or before["task"] != task or after["task"] != task:
+        raise ValueError("exchange mismatch")
+    created = finite_number(before["createdAt"])
+    if finite_number(after["createdAt"]) != created:
+        raise ValueError("creation changed")
+    answered = finite_number(after.get("answeredAt"))
+    if not start <= created + APPLE_EPOCH <= dispatch <= answered + APPLE_EPOCH <= end:
+        raise ValueError("not a fresh run")
+    if not 0 <= answered - created <= MAX_AGE:
+        raise ValueError("expired answer")
+    if before.get("answer") is not None or before.get("answeredAt") is not None:
+        raise ValueError("baseline already answered")
+    if observed.strip() != expected or after.get("answer") != expected:
+        raise ValueError("model output or journal mismatch")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("new", help="Generate a fresh synthetic task locally")
+    check = commands.add_parser("verify", help="Compare independently captured evidence")
+    for name in ("before", "after", "task", "ticket-id", "observed"):
+        check.add_argument("--" + name, required=True)
+    for name in ("start", "dispatch", "end"):
+        check.add_argument("--" + name, required=True, type=float)
+    args = parser.parse_args()
+    if args.command == "new":
+        print(new_task())
+        return 0
+    try:
+        verify(journal(args.before), journal(args.after), args.task, args.ticket_id,
+               read_private_copy(args.observed, 8192), args.start, args.dispatch, args.end)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
+        print("journalCorrelation=FAIL providerOrigin=NOT_ATTESTED")
+        return 1
+    print("journalCorrelation=PASS providerOrigin=NOT_ATTESTED")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

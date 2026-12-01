@@ -1,0 +1,63 @@
+# Physical KI Loop acceptance (single model turn)
+
+The signed PONG Link proves a chat launch, not a return channel (PR #436).
+Build 16 at e8caf587225890f7e34b3d2c3cac3f147250846b already has the
+ticket and receive intents. No native change or new installation is needed
+for this host-only test. Apple documents Use Model with Extension Model
+(ChatGPT), text output and Magic Variables:
+https://support.apple.com/en-az/guide/shortcuts/tpg3vrvwmclv/10.0/ios/27
+
+Inspect the existing owner-installed "iGentic KI Loop" editor before Play.
+If absent, create it using the supported editor, with owner consent. Never
+overwrite the PONG Link or guess Apple's private action serialization.
+
+1. iGentic KI-Auftragspaket lesen (one call).
+2. Get Dictionary from that result.
+3. Get Value for taskId in that dictionary (text Magic Variable).
+4. Get Value for prompt in the SAME dictionary (text Magic Variable).
+5. Modell verwenden / Use Model: Extension Model / ChatGPT, Follow Up off,
+   Text output, input ONLY the prompt from step 4. No clipboard, URL, status,
+   attachments, chat history or task ID.
+6. iGentic KI-Antwort übernehmen: answer = raw response Magic Variable from
+   step 5, Auftrags-ID = unchanged taskId from step 3. Never re-read the ID,
+   parse it out of the model answer, hardcode it, or use the receipt as answer.
+7. Optional local Show Result bound directly to step 5, not step 6, for
+   independent observation. For the physical test only, a local Show Result
+   of step 3 before step 5 may be used to record the exact ticket ID. Neither
+   display is a provider attestation; do not enter the expected answer manually.
+
+Use a fresh synthetic challenge from `python3 scripts/shortcuts/verify_ki_loop.py new`.
+Keep all other KI runs stopped. Record Unix time START before preparing that
+task in iGentic. Do not clear an existing private task without owner review.
+Independently copy only the own-app journal
+Library/Application Support/iGentic/shortcut-ai-exchange-v1.json
+after preparation and BEFORE running the shortcut (before.json).
+Record DISPATCH time immediately before Play. Observe actual ChatGPT selection
+and actual response; record response independently from the model-output
+display as observed.txt, never from the journal or expected answer. Record
+the ticket variable separately. After one run copy the same journal to
+after.json via the existing authorized CoreDevice read path, then record END.
+All times must use synchronized clocks. Keep copies in a private local
+directory (umask 077); no private data, no raw journal in GitHub.
+
+    python3 scripts/shortcuts/verify_ki_loop.py verify \
+      --before /private/test/before.json --after /private/test/after.json \
+      --task "$TASK" --ticket-id "$TICKET_ID" --observed /private/test/observed.txt \
+      --start "$START" --dispatch "$DISPATCH" --end "$END"
+
+TASK is the exact newly generated instruction; TICKET_ID is the actual
+lowercase variable, not a new UUID. Verifier checks the unchanged journal
+identity, original task, creation/answer timestamps, 30-minute expiry,
+freshness window, and arithmetic challenge against the separately observed
+model output. It does NOT certify ChatGPT origin. End-to-end PASS requires
+both actual observed ChatGPT execution and journalCorrelation=PASS. A
+synthetic offline fixture, URL, receipt, or old answer is insufficient.
+
+If ChatGPT is missing, unavailable, prompts for consent, the editor cannot
+bind the output, or the result is uncertain, stop and record the precise
+step; do not substitute Apple models or retry. A manual copy can be a
+separate owner-reviewed fallback, never an automated-pass claim. No API,
+remote write, provider/account change, or new permissions are required by
+the verifier. Existing native rejection tests remain unchanged.
+
+Host-only tests: `python3 -m unittest discover -s scripts/shortcuts -p 'test_verify_ki_loop.py'`.
