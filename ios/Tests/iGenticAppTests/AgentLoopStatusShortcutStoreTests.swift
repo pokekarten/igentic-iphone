@@ -72,6 +72,41 @@ final class AgentLoopStatusShortcutStoreTests: XCTestCase {
         }
     }
 
+    func testAmbiguousJournalCannotBeReadOrReplaced() async throws {
+        try await MainActor.run {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let file = dir.appendingPathComponent("journal.json")
+            let store = AgentLoopStatusShortcutStore(fileURL: file)
+            let result = try jsonDictionary(store.runDeterministicStatusLoop(statusReader: demoShortcutsStatus))
+            let id = try XCTUnwrap(result["taskId"] as? String)
+            let clean = try XCTUnwrap(String(data: Data(contentsOf: file), encoding: .utf8))
+            let ambiguous = [
+                clean.replacingOccurrences(of: #""stage":"finished""#, with: #""stage":"readAttempted","stage":"finished""#),
+                clean.replacingOccurrences(of: #""stage":"finished""#, with: #""st\u0061ge":"finished","stage":"finished""#),
+                clean.replacingOccurrences(of: #""id":"#, with: #""id":"11111111-1111-4111-8111-111111111111","id":"#),
+                clean.replacingOccurrences(of: #""createdAt":"#, with: #""createdAt":0,"createdAt":"#),
+            ]
+            for wire in ambiguous {
+                XCTAssertNotEqual(wire, clean)
+                let bytes = Data(wire.utf8)
+                try bytes.write(to: file)
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+                XCTAssertThrowsError(try store.snapshotForOwner()) {
+                    XCTAssertEqual($0 as? AgentLoopStatusShortcutError, .invalidStoredTask)
+                }
+                XCTAssertThrowsError(try store.advance(taskID: id, modelReply: #"{"action":"status.read"}"#, statusReader: {
+                    XCTFail("Ambiguous journal allowed a read")
+                    return demoShortcutsStatus()
+                })) { XCTAssertEqual($0 as? AgentLoopStatusShortcutError, .invalidStoredTask) }
+                XCTAssertThrowsError(try store.begin()) {
+                    XCTAssertEqual($0 as? AgentLoopStatusShortcutError, .invalidStoredTask)
+                }
+                XCTAssertEqual(try Data(contentsOf: file), bytes)
+            }
+        }
+    }
+
     func testOwnerSnapshotCorrelatesTwoSerialStatusLoops() async throws {
         try await MainActor.run {
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

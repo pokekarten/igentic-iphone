@@ -101,3 +101,25 @@ historical lookup succeeds, cannot prove this attempt. If the Shortcut exposes
 a return value, require its task ID to agree; journal correlation alone does
 not prove the result was displayed or that Siri/ChatGPT executed the Shortcut.
 No automatic retry, no personal data output and no reminder write.
+
+### Offline comparison of a readable private export
+
+If the owner has already authorized an export of just this entry and it is a
+readable plist, compare it with a fresh unsigned candidate generated from the
+actual signed app build (not another arbitrary exported file):
+
+```bash
+python3 scripts/shortcuts/compare_status_loop.py \
+  --candidate /private/fresh-unsigned.shortcut \
+  --observed /private/owner-export.shortcut
+```
+
+This read-only diagnostic checks the complete parsed five-action definition,
+including signing identity fields, parameter types, fixed action replies,
+UUID uniqueness and the exact source of both text tokens. It allows only
+consistent action UUID renaming, not other metadata/encoding differences.
+Only fixed result flags are printed; neither file is modified. An opaque
+signed wrapper, duplicate plist keys, unexpected metadata, additional actions
+or any unsupported representation remains unverified. A match does not
+attest the signature, installed identity, system execution or visible output;
+no automatic import, export, execution or approval follows from it.

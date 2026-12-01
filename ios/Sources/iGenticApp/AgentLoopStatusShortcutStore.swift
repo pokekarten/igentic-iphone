@@ -317,6 +317,30 @@ public final class AgentLoopStatusShortcutStore {
         return try action()
     }
 
+    /// The persisted schema has exactly four scalar members. Foundation
+    /// decoders can discard duplicate keys, including escaped aliases. Count
+    /// separators outside JSON strings before decoding; exact keys and value
+    /// types are still checked by the existing parsers below.
+    private static func hasFourJournalMembers(_ bytes: Data) -> Bool {
+        guard String(data: bytes, encoding: .utf8) != nil, !bytes.contains(0) else { return false }
+        var inString = false
+        var escaped = false
+        var members = 0
+        for byte in bytes {
+            if inString {
+                if escaped { escaped = false }
+                else if byte == 92 { escaped = true }
+                else if byte == 34 { inString = false }
+            } else if byte == 34 {
+                inString = true
+            } else if byte == 58 {
+                members += 1
+                if members > 4 { return false }
+            }
+        }
+        return !inString && members == 4
+    }
+
     private func load() throws -> AgentLoopStatusShortcutJournal? {
         #if canImport(Darwin) || canImport(Glibc)
         // The journal is read from a pinned inode. Path-based metadata checks
@@ -353,6 +377,7 @@ public final class AgentLoopStatusShortcutStore {
               after.st_uid == geteuid(), after.st_size == metadata.st_size,
               bytes.count <= 4096,
               bytes.count == Int(metadata.st_size),
+              Self.hasFourJournalMembers(bytes),
               let payload = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
               Set(payload.keys) == Set(["schema", "id", "createdAt", "stage"]),
               let state = try? JSONDecoder().decode(AgentLoopStatusShortcutJournal.self, from: bytes),
