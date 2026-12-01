@@ -44,7 +44,7 @@ public enum MixedDecisionWire {
         let fields = ["goal": goal, "completed": completed.rawValue, "included": String(included), "total": String(total), "next_approved": next.rawValue]
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         let data = try encoder.encode(fields)
-        return .init(prompt: "Prefer proceed unless the goal clearly needs only the completed read. Counts are not proof of goal completion. Input: " + String(decoding: data, as: UTF8.self), allowed: [.finish, .proceed])
+        return .init(prompt: "Check the goal for the next operation first. If it explicitly asks only for the completed operation, or excludes the next operation, choose finish even when next_approved is present. If the goal asks for both operations and the next is still pending, choose proceed. Counts are not proof of goal completion. Input: " + String(decoding: data, as: UTF8.self), allowed: [.finish, .proceed])
     }
 
     /// Exact one-field grammar. Reject duplicate keys, escapes, tool calls,

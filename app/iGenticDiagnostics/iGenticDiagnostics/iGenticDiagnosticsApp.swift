@@ -12,8 +12,13 @@ import FoundationModels
 
 @Generable
 private struct AppleMixedDecisionProbeReply {
-    @Guide(.anyOf(["search", "note", "search_then_note", "note_then_search", "finish", "proceed"]))
+    @Guide(.anyOf(["search", "note", "search_then_note", "note_then_search"]))
     var choice: String
+}
+
+@Generable
+private struct AppleMixedContinuationProbeReply {
+    @Guide(.anyOf(["finish", "proceed"])) var choice: String
 }
 #endif
 
@@ -141,18 +146,32 @@ struct iGenticDiagnosticsApp: App {
                 var correct = 0
                 var generationErrors = 0
                 let start = ContinuousClock.now
-                for (request, expected) in fixtures {
+                for (index, fixture) in fixtures.enumerated() {
+                    let (request, expected) = fixture
                     if Task.isCancelled { return }
                     let session = LanguageModelSession(model: SystemLanguageModel.default, tools: [], instructions: request.instructions)
                     do {
-                        let response = try await session.respond(to: request.prompt, generating: AppleMixedDecisionProbeReply.self)
-                        if let choice = MixedDecisionWire.Choice(rawValue: response.content.choice),
+                        let selected: String
+                        if request.allowed == [.finish, .proceed] {
+                            selected = try await session.respond(
+                                to: request.prompt, generating: AppleMixedContinuationProbeReply.self
+                            ).content.choice
+                        } else {
+                            selected = try await session.respond(
+                                to: request.prompt, generating: AppleMixedDecisionProbeReply.self
+                            ).content.choice
+                        }
+                        if let choice = MixedDecisionWire.Choice(rawValue: selected),
                            request.allowed.contains(choice) {
                             valid += 1
                             if choice == expected { correct += 1 }
+                            print("APPLE_DECISION_CASE=\(index + 1); expected=\(expected.rawValue); selected=\(choice.rawValue)")
+                        } else {
+                            print("APPLE_DECISION_CASE=\(index + 1); expected=\(expected.rawValue); selected=rejected")
                         }
                     } catch {
                         generationErrors += 1
+                        print("APPLE_DECISION_CASE=\(index + 1); expected=\(expected.rawValue); selected=generation-error")
                     }
                 }
                 print("APPLE_MIXED_DECISION=completed; valid=\(valid)/\(fixtures.count); correct=\(correct)/\(fixtures.count); generationErrors=\(generationErrors); elapsed=\(start.duration(to: .now))")
