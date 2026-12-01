@@ -29,6 +29,7 @@ public enum AgentLoopExchangeError: Error, Equatable {
     case invalidStoredExchange
     case mismatchedTaskID
     case exchangeBusy
+    case followUpRequiresAnswer
 }
 
 extension AgentLoopExchangeError: LocalizedError {
@@ -52,6 +53,8 @@ extension AgentLoopExchangeError: LocalizedError {
             return "Gespeicherter KI-Auftrag ist beschädigt. Keine Aktion ausgeführt."
         case .mismatchedTaskID:
             return "KI-Antwort gehört nicht zum aktuell offenen Auftrag. Nichts übernommen."
+        case .followUpRequiresAnswer:
+            return "Für einen Folgeauftrag muss die aktuelle KI-Antwort vorliegen."
         case .exchangeBusy:
             return "Eine andere iGentic-Kurzbefehle-Aktion bearbeitet den Auftrag. Bitte erneut versuchen."
         }
@@ -125,7 +128,7 @@ public final class AgentLoopShortcutExchangeStore {
         #endif
     }
 
-    private func createPendingExchange(task: String) throws -> AgentLoopExchange {
+    private func validatedTask(_ task: String) throws -> String {
         let trimmed = task.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.count <= 512,
               trimmed.utf8.count <= Self.maximumTaskBytes, !containsUnsafeControl(trimmed)
@@ -136,6 +139,11 @@ public final class AgentLoopShortcutExchangeStore {
             throw AgentLoopExchangeError.sensitiveTask
         }
 
+        return trimmed
+    }
+
+    private func createPendingExchange(task: String) throws -> AgentLoopExchange {
+        let trimmed = try validatedTask(task)
         return try withExclusiveMutation {
             if try snapshot() != nil {
                 throw AgentLoopExchangeError.exchangeAlreadyExists
@@ -201,6 +209,33 @@ public final class AgentLoopShortcutExchangeStore {
         // The ticket must refer to the very task we just committed. Do not
         // re-read a later exchange created by another Shortcuts process.
         try encodeTicket(for: createPendingExchange(task: task))
+    }
+
+    /// Replace a reviewed answer only with an explicitly entered next task.
+    /// No automatic forwarding, execution or external provider call.
+    @discardableResult
+    func prepareFollowUp(task: String, after expectedID: UUID) throws -> String {
+        let trimmed = try validatedTask(task)
+        return try withExclusiveMutation {
+            guard let current = try snapshot() else {
+                throw AgentLoopExchangeError.noPendingExchange
+            }
+            guard current.id == expectedID else {
+                throw AgentLoopExchangeError.mismatchedTaskID
+            }
+            guard current.isAnswered, let answeredAt = current.answeredAt else {
+                throw AgentLoopExchangeError.followUpRequiresAnswer
+            }
+            let now = clock()
+            guard now.timeIntervalSinceReferenceDate.isFinite, now >= answeredAt else {
+                throw AgentLoopExchangeError.expired
+            }
+            let next = AgentLoopExchange(id: UUID(), createdAt: now, task: trimmed,
+                                         answer: nil, answeredAt: nil)
+            let ticket = try encodeTicket(for: next)
+            try save(next)
+            return ticket
+        }
     }
 
     public func pendingTicket() throws -> String {

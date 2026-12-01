@@ -54,6 +54,61 @@ final class AgentLoopShortcutExchangeTests: XCTestCase {
         }
     }
 
+    func testReviewedFollowUpCreatesFreshTicketAndRejectsLateReply() async throws {
+        try await MainActor.run {
+            let (store, path) = Self.makeStore()
+            defer { try? FileManager.default.removeItem(at: path.deletingLastPathComponent()) }
+            _ = try store.begin(task: "Erster Auftrag")
+            let first = try XCTUnwrap(store.snapshot())
+            try store.receive(answer: "Private alte Antwort", taskID: first.id.uuidString)
+            let ticket = try store.prepareFollowUp(task: "Zweiter Auftrag", after: first.id)
+            let reopened = AgentLoopShortcutExchangeStore(fileURL: path, clock: { first.createdAt })
+            let second = try XCTUnwrap(reopened.snapshot())
+            XCTAssertNotEqual(first.id, second.id)
+            XCTAssertEqual(second.task, "Zweiter Auftrag")
+            XCTAssertNil(second.answer)
+            XCTAssertEqual(ticket, try reopened.pendingTicket())
+            XCTAssertFalse(ticket.contains("Private alte Antwort"))
+            XCTAssertThrowsError(try reopened.receive(answer: "Verspätet", taskID: first.id.uuidString)) {
+                XCTAssertEqual($0 as? AgentLoopExchangeError, .mismatchedTaskID)
+            }
+            XCTAssertNil(try reopened.snapshot()?.answer)
+            try reopened.receive(answer: "Zweite Antwort", taskID: second.id.uuidString)
+            XCTAssertEqual(try reopened.snapshot()?.answer, "Zweite Antwort")
+        }
+    }
+
+    func testFollowUpRejectsPendingStaleInvalidAndSensitiveTasksWithoutReplacement() async throws {
+        try await MainActor.run {
+            let (store, path) = Self.makeStore()
+            defer { try? FileManager.default.removeItem(at: path.deletingLastPathComponent()) }
+            _ = try store.begin(task: "Erster Auftrag")
+            let first = try XCTUnwrap(store.snapshot())
+            XCTAssertThrowsError(try store.prepareFollowUp(task: "Zu früh", after: first.id)) {
+                XCTAssertEqual($0 as? AgentLoopExchangeError, .followUpRequiresAnswer)
+            }
+            XCTAssertEqual(try store.snapshot(), first)
+            try store.receive(answer: "Vorhandene Antwort", taskID: first.id.uuidString)
+            let answered = try XCTUnwrap(store.snapshot())
+            let original = try Data(contentsOf: path)
+            XCTAssertThrowsError(try store.prepareFollowUp(task: "Falscher Auftrag", after: UUID())) {
+                XCTAssertEqual($0 as? AgentLoopExchangeError, .mismatchedTaskID)
+            }
+            XCTAssertThrowsError(try store.prepareFollowUp(task: "   ", after: first.id)) {
+                XCTAssertEqual($0 as? AgentLoopExchangeError, .invalidTask)
+            }
+            XCTAssertThrowsError(try store.prepareFollowUp(task: "IBAN DE89 3704 0044 0532 0130 00 prüfen", after: first.id)) {
+                XCTAssertEqual($0 as? AgentLoopExchangeError, .sensitiveTask)
+            }
+            let rollback = AgentLoopShortcutExchangeStore(fileURL: path, clock: { first.createdAt.addingTimeInterval(-1) })
+            XCTAssertThrowsError(try rollback.prepareFollowUp(task: "Uhr zurückgestellt", after: first.id)) {
+                XCTAssertEqual($0 as? AgentLoopExchangeError, .expired)
+            }
+            XCTAssertEqual(try Data(contentsOf: path), original)
+            XCTAssertEqual(try store.snapshot(), answered)
+        }
+    }
+
     func testNoResultWithoutLocallyStartedSession() async throws {
         try await MainActor.run {
             let (store, path) = Self.makeStore()

@@ -7,6 +7,10 @@ public struct AgentLoopInboxView: View {
     @State private var exchange: AgentLoopExchange?
     @State private var errorMessage: String?
     @State private var confirmingClear = false
+    @State private var followUpTask = ""
+    @State private var followUpID: UUID?
+    @State private var confirmedDraft = ""
+    @State private var confirmingFollowUp = false
     private let store = AgentLoopShortcutExchangeStore()
 
     public init() {}
@@ -32,12 +36,36 @@ public struct AgentLoopInboxView: View {
                         Label("Nur Textvorschlag, kein Befehl und keine Freigabe",
                               systemImage: "lock.shield")
                             .font(.caption).foregroundStyle(.secondary)
+                        TextField("Nächste Frage oder Aufgabe", text: $followUpTask, axis: .vertical)
+                            .accessibilityIdentifier("igentic-loop-followup-input")
+                        Text("Die bisherige Antwort wird nach deiner Bestätigung lokal ersetzt. Nur dein neuer Text wird vorbereitet; es wird nichts automatisch gesendet.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        Button("Folgeauftrag lokal vorbereiten") {
+                            followUpID = exchange.id
+                            confirmedDraft = followUpTask
+                            confirmingFollowUp = true
+                        }
+                        .disabled(followUpTask.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .accessibilityIdentifier("igentic-loop-followup-prepare")
+                        .confirmationDialog("Bisherigen Auftrag und Antwort ersetzen?", isPresented: $confirmingFollowUp) {
+                            Button("Ersetzen und lokal vorbereiten", role: .destructive) {
+                                prepareFollowUp()
+                            }
+                            Button("Abbrechen", role: .cancel) {
+                                followUpID = nil
+                                confirmedDraft = ""
+                            }
+                        }
                     } else {
                         Label("Warte auf die Rückgabe durch Kurzbefehle",
                               systemImage: "clock")
                             .accessibilityIdentifier("igentic-loop-awaiting-answer")
                         Text("Starte den auf deinem iPhone eingerichteten Kurzbefehl „iGentic KI Loop“. Er nutzt bei Bedarf die ChatGPT-Erweiterung und übergibt das Ergebnis wieder an iGentic.")
                             .font(.footnote)
+                        Link(destination: AgentLoopShortcutSetup.runURL) {
+                            Label("iGentic KI Loop in Kurzbefehle starten", systemImage: "play.circle")
+                        }
+                        .accessibilityIdentifier("igentic-loop-inbox-launch-shortcut")
                     }
                     Button("Auftrag und Antwort löschen", role: .destructive) {
                         confirmingClear = true
@@ -66,6 +94,19 @@ public struct AgentLoopInboxView: View {
                 do { try store.clear(); refresh() }
                 catch { errorMessage = "Löschen fehlgeschlagen. Bitte erneut versuchen." }
             }
+        }
+    }
+
+    private func prepareFollowUp() {
+        guard let id = followUpID else { return }
+        defer { followUpID = nil; confirmedDraft = "" }
+        do {
+            try store.prepareFollowUp(task: confirmedDraft, after: id)
+            followUpTask = ""
+            refresh()
+        } catch {
+            refresh()
+            errorMessage = error.localizedDescription
         }
     }
 
