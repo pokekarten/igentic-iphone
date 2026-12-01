@@ -7,6 +7,16 @@ import iGenticApp
 import MLXProbe
 #endif
 
+#if DEBUG && canImport(FoundationModels)
+import FoundationModels
+
+@Generable
+private struct AppleMixedDecisionProbeReply {
+    @Guide(.anyOf(["search", "note", "search_then_note", "note_then_search", "finish", "proceed"]))
+    var choice: String
+}
+#endif
+
 @main
 struct iGenticDiagnosticsApp: App {
     @State private var physicalProbeStatus = ""
@@ -116,6 +126,38 @@ struct iGenticDiagnosticsApp: App {
                 print(physicalProbeStatus)
                 #endif
             }
+            #if DEBUG && canImport(FoundationModels)
+            .task {
+                guard ProcessInfo.processInfo.arguments.contains("--igentic-apple-decision-acceptance") else { return }
+                guard SystemLanguageModel.default.isAvailable else {
+                    print("APPLE_MIXED_DECISION=unavailable")
+                    return
+                }
+                guard let fixtures = try? MixedDecisionWire.fixtures() else {
+                    print("APPLE_MIXED_DECISION=fixtureError")
+                    return
+                }
+                var valid = 0
+                var correct = 0
+                var generationErrors = 0
+                let start = ContinuousClock.now
+                for (request, expected) in fixtures {
+                    if Task.isCancelled { return }
+                    let session = LanguageModelSession(model: SystemLanguageModel.default, tools: [], instructions: request.instructions)
+                    do {
+                        let response = try await session.respond(to: request.prompt, generating: AppleMixedDecisionProbeReply.self)
+                        if let choice = MixedDecisionWire.Choice(rawValue: response.content.choice),
+                           request.allowed.contains(choice) {
+                            valid += 1
+                            if choice == expected { correct += 1 }
+                        }
+                    } catch {
+                        generationErrors += 1
+                    }
+                }
+                print("APPLE_MIXED_DECISION=completed; valid=\(valid)/\(fixtures.count); correct=\(correct)/\(fixtures.count); generationErrors=\(generationErrors); elapsed=\(start.duration(to: .now))")
+            }
+            #endif
             #if DEBUG && IGENTIC_LOCAL_MLX_PRIMARY
             .task {
                 guard ProcessInfo.processInfo.arguments.contains("--igentic-usb-qwen-acceptance") else { return }
