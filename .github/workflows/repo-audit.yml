@@ -54,8 +54,10 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_iphone_usb_readiness.py' -v
           python3 -m unittest discover -s scripts -p 'test_iphone_wireless_readiness.py' -v
 
-      - name: Test local Shortcut factory contracts
-        run: python3 -m unittest discover -s scripts/shortcuts -p 'test_*.py' -v
+      - name: Test local Shortcut factory and system probe contracts
+        run: |
+          python3 -m unittest discover -s scripts/shortcuts -p 'test_*.py' -v
+          python3 -m unittest discover -s plugins/iphone-connect/test -p 'system_shortcut_probe_test.py' -v
 
       - name: Test workflow dispatch privilege boundaries
         run: python3 scripts/test_untrusted_workflow_dispatch.py -v
