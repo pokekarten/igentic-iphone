@@ -4,9 +4,11 @@ import SwiftUI
 /// The sole iPhone-side review UI for a result returned through Shortcuts.
 /// Model text is displayed as untrusted data and never dispatched as a command.
 public struct AgentLoopInboxView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var exchange: AgentLoopExchange?
     @State private var errorMessage: String?
     @State private var confirmingClear = false
+    @State private var reviewedClear: AgentLoopExchange?
     @State private var followUpTask = ""
     @State private var followUpID: UUID?
     @State private var confirmedDraft = ""
@@ -68,6 +70,7 @@ public struct AgentLoopInboxView: View {
                         .accessibilityIdentifier("igentic-loop-inbox-launch-shortcut")
                     }
                     Button("Auftrag und Antwort löschen", role: .destructive) {
+                        reviewedClear = exchange
                         confirmingClear = true
                     }
                     .accessibilityIdentifier("igentic-loop-clear")
@@ -86,14 +89,20 @@ public struct AgentLoopInboxView: View {
         }
         .navigationTitle("KI-Antwort prüfen")
         .onAppear { refresh() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { refresh() }
+        }
         .confirmationDialog(
             "Auftrag und Antwort endgültig lokal löschen?",
             isPresented: $confirmingClear
         ) {
             Button("Löschen", role: .destructive) {
-                do { try store.clear(); refresh() }
-                catch { errorMessage = "Löschen fehlgeschlagen. Bitte erneut versuchen." }
+                guard let reviewed = reviewedClear else { return }
+                defer { reviewedClear = nil }
+                do { try store.clear(reviewed: reviewed); refresh() }
+                catch { refresh(); errorMessage = error.localizedDescription }
             }
+            Button("Abbrechen", role: .cancel) { reviewedClear = nil }
         }
     }
 
@@ -111,9 +120,14 @@ public struct AgentLoopInboxView: View {
     }
 
     private func refresh() {
-        do { exchange = try store.snapshot(); errorMessage = nil }
-        catch {
+        do {
+            let latest = try store.snapshot()
+            if exchange?.id != latest?.id { followUpTask = "" }
+            exchange = latest
+            errorMessage = nil
+        } catch {
             exchange = nil
+            followUpTask = ""
             errorMessage = "Lokale KI-Antwort nicht lesbar. Es wurde nichts ausgeführt."
         }
     }

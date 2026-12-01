@@ -109,6 +109,50 @@ final class AgentLoopShortcutExchangeTests: XCTestCase {
         }
     }
 
+    func testClearReviewedPendingExchangeCannotDiscardNewAnswer() async throws {
+        try await MainActor.run {
+            let (store, path) = Self.makeStore()
+            defer { try? FileManager.default.removeItem(at: path.deletingLastPathComponent()) }
+            _ = try store.begin(task: "Erster Auftrag")
+            let pending = try XCTUnwrap(store.snapshot())
+            let other = AgentLoopShortcutExchangeStore(fileURL: path, clock: { pending.createdAt })
+            try other.receive(answer: "Neue Antwort", taskID: pending.id.uuidString)
+            let answered = try XCTUnwrap(other.snapshot())
+            let bytes = try Data(contentsOf: path)
+            XCTAssertThrowsError(try store.clear(reviewed: pending)) {
+                XCTAssertEqual($0 as? AgentLoopExchangeError, .exchangeChanged)
+            }
+            XCTAssertEqual(try Data(contentsOf: path), bytes)
+            XCTAssertEqual(try store.snapshot(), answered)
+            try store.clear(reviewed: answered)
+            XCTAssertNil(try store.snapshot())
+        }
+    }
+
+    func testClearReviewedAnswerCannotDiscardNewFollowUpOrNewExchange() async throws {
+        try await MainActor.run {
+            let (store, path) = Self.makeStore()
+            defer { try? FileManager.default.removeItem(at: path.deletingLastPathComponent()) }
+            _ = try store.begin(task: "Erster Auftrag")
+            let first = try XCTUnwrap(store.snapshot())
+            try store.receive(answer: "Erste Antwort", taskID: first.id.uuidString)
+            let reviewed = try XCTUnwrap(store.snapshot())
+            try store.prepareFollowUp(task: "Zweiter Auftrag", after: first.id)
+            let second = try XCTUnwrap(store.snapshot())
+            XCTAssertThrowsError(try store.clear(reviewed: reviewed)) {
+                XCTAssertEqual($0 as? AgentLoopExchangeError, .exchangeChanged)
+            }
+            XCTAssertEqual(try store.snapshot(), second)
+            try store.clear(reviewed: second)
+            _ = try store.begin(task: "Dritter Auftrag")
+            let third = try XCTUnwrap(store.snapshot())
+            XCTAssertThrowsError(try store.clear(reviewed: second)) {
+                XCTAssertEqual($0 as? AgentLoopExchangeError, .exchangeChanged)
+            }
+            XCTAssertEqual(try store.snapshot(), third)
+        }
+    }
+
     func testNoResultWithoutLocallyStartedSession() async throws {
         try await MainActor.run {
             let (store, path) = Self.makeStore()

@@ -30,6 +30,7 @@ public enum AgentLoopExchangeError: Error, Equatable {
     case mismatchedTaskID
     case exchangeBusy
     case followUpRequiresAnswer
+    case exchangeChanged
 }
 
 extension AgentLoopExchangeError: LocalizedError {
@@ -53,6 +54,8 @@ extension AgentLoopExchangeError: LocalizedError {
             return "Gespeicherter KI-Auftrag ist beschädigt. Keine Aktion ausgeführt."
         case .mismatchedTaskID:
             return "KI-Antwort gehört nicht zum aktuell offenen Auftrag. Nichts übernommen."
+        case .exchangeChanged:
+            return "KI-Auftrag oder Antwort wurde inzwischen verändert. Bitte erneut prüfen."
         case .followUpRequiresAnswer:
             return "Für einen Folgeauftrag muss die aktuelle KI-Antwort vorliegen."
         case .exchangeBusy:
@@ -374,18 +377,33 @@ public final class AgentLoopShortcutExchangeStore {
         return state
     }
 
-    public func clear() throws {
+    /// The UI may clear only the exact exchange it presented for confirmation.
+    /// A reply arriving or a new task replacing it must survive a stale dialog.
+    func clear(reviewed: AgentLoopExchange) throws {
         try withExclusiveMutation {
-            // Remove only the journal entry, never follow a link or recursively
-            // remove an unexpected directory. A missing entry is already clear.
-            #if canImport(Darwin) || canImport(Glibc)
-            guard unlink(fileURL.path) == 0 || errno == ENOENT else {
-                throw AgentLoopExchangeError.invalidStoredExchange
+            guard try snapshot() == reviewed else {
+                throw AgentLoopExchangeError.exchangeChanged
             }
-            #else
-            throw AgentLoopExchangeError.invalidStoredExchange
-            #endif
+            try removeJournal()
         }
+    }
+
+    /// Explicit recovery path for an unreadable journal and debug fixtures.
+    /// Interactive confirmation of a readable exchange uses clear(reviewed:).
+    public func clear() throws {
+        try withExclusiveMutation { try removeJournal() }
+    }
+
+    private func removeJournal() throws {
+        // Remove only the journal entry, never follow a link or recursively
+        // remove an unexpected directory. A missing entry is already clear.
+        #if canImport(Darwin) || canImport(Glibc)
+        guard unlink(fileURL.path) == 0 || errno == ENOENT else {
+            throw AgentLoopExchangeError.invalidStoredExchange
+        }
+        #else
+        throw AgentLoopExchangeError.invalidStoredExchange
+        #endif
     }
 
     private func save(_ exchange: AgentLoopExchange) throws {
