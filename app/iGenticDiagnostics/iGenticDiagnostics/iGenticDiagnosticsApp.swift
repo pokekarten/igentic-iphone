@@ -116,6 +116,39 @@ struct iGenticDiagnosticsApp: App {
                 print(physicalProbeStatus)
                 #endif
             }
+            #if DEBUG && IGENTIC_LOCAL_MLX_PRIMARY
+            .task {
+                guard ProcessInfo.processInfo.arguments.contains("--igentic-usb-qwen-acceptance") else { return }
+                let store = LocalModelArtifactStore()
+                guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+                do {
+                    let source = documents.appendingPathComponent("qwen3-06b", isDirectory: true)
+                    let receipt = try await Task.detached(priority: .utility) {
+                        do { return try store.importQwen(from: source) }
+                        catch LocalModelArtifactStore.Failure.alreadyPresent {
+                            return try store.verifyInstalledQwen()
+                        }
+                    }.value
+                    print("USB_QWEN_IMPORT=verified; files=\(receipt.fileCount); bytes=\(receipt.totalBytes)")
+                } catch {
+                    print("USB_QWEN_IMPORT=failed")
+                    return
+                }
+                let start = ContinuousClock.now
+                do {
+                    let report = try await MLXProbe.runInstalledQwenDiagnostic()
+                    print("USB_QWEN_AGENT=\(report.outcome.rawValue); turns=\(report.modelTurns); steps=\(report.steps.map(\.rawValue).joined(separator: ",")); elapsed=\(start.duration(to: .now))")
+                } catch {
+                    print("USB_QWEN_AGENT=failed")
+                }
+                do {
+                    let result = try await MLXProbe.runInstalledQwenDecisionProbe()
+                    print("USB_QWEN_DECISION=\(result)")
+                } catch {
+                    print("USB_QWEN_DECISION=failed")
+                }
+            }
+            #endif
             #if DEBUG
             .task {
                 // Explicit isolated model-lab acceptance, fixed local directory,
