@@ -1,8 +1,11 @@
+import asyncio
 import importlib.util
+import sys
+from types import SimpleNamespace
 from pathlib import Path
 import unittest
 import tempfile
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 spec = importlib.util.spec_from_file_location('system_shortcut_probe',
     Path(__file__).resolve().parents[1] / 'scripts' / 'system-shortcut-probe.py')
@@ -47,6 +50,73 @@ class TestSystemShortcut(unittest.TestCase):
                     {**x,'stage':'unknown'},{**x,'extra':'private'}]:
             with self.assertRaises((ValueError,TypeError)):
                 probe.valid_journal(bad)
+
+    def test_freshness_rejects_pre_dispatch_and_clock_rollback(self):
+        x = {'schema': 1, 'id': '11111111-1111-4111-8111-111111111111',
+             'createdAt': 1000, 'stage': 'finished'}
+        before = probe.valid_journal(x)
+        after = probe.valid_journal({**x, 'id': '22222222-2222-4222-8222-222222222222',
+                                     'createdAt': 1005})
+        start = probe.REFERENCE_DATE + 1004
+        end = start + 5
+        self.assertTrue(probe.fresh_completion(before, after, start, end))
+        for label, baseline, result, began, ended in (
+            ('pre-dispatch', before, {**after, 'createdAt': 1003}, start, end),
+            ('post-observation', before, {**after, 'createdAt': 1010}, start, end),
+            ('older-than-baseline', {**before, 'createdAt': 1006}, after, start, end),
+            ('unresolved-baseline', {**before, 'stage': 'readAttempted'}, after, start, end),
+            ('clock-rollback', before, after, end, start),
+        ):
+            with self.subTest(case=label):
+                self.assertFalse(probe.fresh_completion(baseline, result, began, ended))
+
+    def test_pre_dispatch_baseline_must_still_match(self):
+        before = {'id': '11111111-1111-4111-8111-111111111111',
+                  'createdAt': 1000, 'stage': 'finished'}
+        for changed in (None, {**before, 'stage': 'readAttempted'},
+                        {**before, 'id': '22222222-2222-4222-8222-222222222222'},
+                        {**before, 'createdAt': 1001}):
+            with self.subTest(changed=changed), patch.object(probe, 'journal', return_value=changed):
+                with self.assertRaisesRegex(ValueError, 'baselineChanged'):
+                    probe.confirm_baseline('synthetic', 'private', before)
+        with patch.object(probe, 'journal', return_value=before):
+            self.assertEqual(probe.confirm_baseline('synthetic', 'private', before), before)
+        with patch.object(probe, 'journal', return_value=None):
+            self.assertIsNone(probe.confirm_baseline('synthetic', 'private', None))
+
+    def test_navigation_drift_stops_before_status_tap(self):
+        baseline = {'id': '11111111-1111-4111-8111-111111111111',
+                    'createdAt': 1000, 'stage': 'finished'}
+        library = [row('a', 'Mediathek', 'heading', 'read'),
+                   row('b', 'Apps', 'heading', 'read'), row('group', 'iGentic')]
+        group = [row('c', 'iGentic', 'heading', 'read'), row('status', probe.TITLE),
+                 row('d', 'Check Local AI'), row('e', 'iPhone Status')]
+        def observation(items):
+            return {'ok': True, 'rows': '\n'.join('|'.join(item) for item in items)}
+        ax = SimpleNamespace(refresh=AsyncMock(side_effect=[observation(library), observation(group)]),
+                             observed=SimpleNamespace(root=(100,)), refs={'group': (100,), 'status': (100,)},
+                             checked_point=AsyncMock(return_value=(1, 2)))
+        connection = SimpleNamespace(transport='Wi-Fi', hid_available=True, accessibility=ax,
+                                     touch_service=AsyncMock(), tap=AsyncMock())
+        context = MagicMock()
+        context.__aenter__ = AsyncMock(return_value=connection)
+        context.__aexit__ = AsyncMock(return_value=False)
+        adapter = SimpleNamespace(open_connection=lambda device: context, units=lambda value: value)
+        state = dict(probe.STATE)
+        with patch.dict(sys.modules, {'oiu.coredevice': adapter}), \
+                patch.object(probe, 'STATE', state), \
+                patch.object(probe, 'app', return_value={'name': 'iGentic'}), \
+                patch.object(probe, 'system_pid', return_value=100), \
+                patch.object(probe.subprocess, 'run', return_value=SimpleNamespace(returncode=0)), \
+                patch.object(probe, 'journal', side_effect=[baseline, {**baseline, 'stage': 'readAttempted'}]), \
+                patch.object(probe.asyncio, 'sleep', new=AsyncMock()):
+            with self.assertRaisesRegex(ValueError, 'baselineChanged'):
+                asyncio.run(probe.probe('synthetic', 'private'))
+        self.assertEqual(connection.tap.await_count, 1)  # app group navigation only
+        self.assertTrue(state['nativeShortcutVisible'])
+        self.assertFalse(state['baselineKnown'])
+        self.assertFalse(state['inputAttempted'])
+        self.assertFalse(state['freshFinishedJournal'])
 
     def test_journal_rejects_duplicate_members_before_dispatch(self):
         wire = '{"schema":1,"id":"11111111-1111-4111-8111-111111111111","createdAt":1000,"stage":"finished"}'

@@ -22,6 +22,7 @@ TITLE = 'iGentic Status-Loop'
 SIBLINGS = {'Check Local AI', 'Check Diagnostics', 'iPhone Status',
             'ChatGPT-Beispielaufgabe', 'KI-Auftrag starten', 'Agent Task Preview'}
 REFERENCE_DATE = 978307200
+TERMINAL_STAGES = {'finished', 'expired', 'rejected'}
 STATE = {'physicalWifi': False, 'systemAppVerified': False, 'appGroupVerified': False,
          'nativeShortcutVisible': False, 'baselineKnown': False, 'inputAttempted': False,
          'freshFinishedJournal': False, 'rawLibraryExported': False,
@@ -88,9 +89,14 @@ def valid_journal(value):
 
 
 def fresh_completion(before, after, started, observed):
-    return (after is not None and after['stage'] == 'finished'
-            and (before is None or before['id'] != after['id'])
-            and started - 30 <= after['createdAt'] + REFERENCE_DATE <= observed + 30)
+    # Do not broaden the window for clock skew: a pre-dispatch task is not
+    # evidence of this input. Unsynchronized clocks leave acceptance unknown.
+    return (math.isfinite(started) and math.isfinite(observed) and started <= observed
+            and after is not None and after['stage'] == 'finished'
+            and (before is None or (before['stage'] in TERMINAL_STAGES
+                                   and before['id'] != after['id']
+                                   and before['createdAt'] < after['createdAt']))
+            and started <= after['createdAt'] + REFERENCE_DATE <= observed)
 
 
 def core(device, args, folder):
@@ -125,6 +131,15 @@ def journal(device, folder):
     return valid_journal(json.loads(dest.read_text(), object_pairs_hook=reject_duplicate_members))
 
 
+def confirm_baseline(device, folder, before):
+    # The initial read predates UI navigation. Never dispatch against a
+    # different journal (including appearance/disappearance or stage changes).
+    current = journal(device, folder)
+    if current != before or (current is not None and current['stage'] not in TERMINAL_STAGES):
+        raise ValueError('baselineChanged')
+    return current
+
+
 def app(device, bundle, folder):
     args = ['info', 'apps', '--bundle-id', bundle]
     if bundle == SHORTCUTS:
@@ -155,9 +170,8 @@ async def probe(device, folder):
     if name != 'iGentic':
         raise ValueError('unexpectedOwnAppName')
     before = journal(device, folder)
-    if before and before['stage'] not in {'finished', 'expired', 'rejected'}:
+    if before and before['stage'] not in TERMINAL_STAGES:
         raise ValueError('pendingTaskPreserved')
-    STATE['baselineKnown'] = True
     # CoreDevice's launch positional argument must follow its options.
     launch = subprocess.run(['/usr/bin/xcrun', 'devicectl', 'device', 'process', 'launch',
                              '--device', device, '--timeout', '15', SHORTCUTS],
@@ -179,13 +193,22 @@ async def probe(device, folder):
                 STATE['systemAppVerified'] = True
                 return rows(result)
 
-            async def tap(ref):
+            async def tap(ref, *, status_dispatch=False):
                 if not ref or ax.refs.get(ref, (None,))[0] != pid:
                     raise ValueError('unverifiedTarget')
                 await connection.touch_service()
+                if status_dispatch:
+                    await asyncio.to_thread(confirm_baseline, device, folder, before)
+                    STATE['baselineKnown'] = True
                 point = await ax.checked_point(ref)
+                started = None
+                if status_dispatch:
+                    # Mark potential input BEFORE dispatch; no automatic retry.
+                    started = time.time()
+                    STATE['inputAttempted'] = True
                 await connection.tap(*map(units, point))
                 await asyncio.sleep(.8)
+                return started
 
             items = await observed()
             # No dialog dismissal or permission automation in the durable test.
@@ -207,15 +230,17 @@ async def probe(device, folder):
             STATE['nativeShortcutVisible'] = ref is not None
             if not ref:
                 return
-            started = time.time()
-            # Mark potential input BEFORE dispatch; no automatic retry.
-            STATE['inputAttempted'] = True
-            await tap(ref)
+            started = await tap(ref, status_dispatch=True)
+            last_observed = started
             # Read-only polling. Never re-tap or accept a system prompt.
             for _ in range(6):
                 try:
                     after = await asyncio.to_thread(journal, device, folder)
-                    if fresh_completion(before, after, started, time.time()):
+                    observed_at = time.time()
+                    if observed_at < last_observed:
+                        return  # clock rollback: leave outcome unknown
+                    last_observed = observed_at
+                    if fresh_completion(before, after, started, observed_at):
                         STATE['freshFinishedJournal'] = True
                         STATE['taskId'] = after['id']  # local caller only
                         return

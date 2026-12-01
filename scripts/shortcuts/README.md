@@ -123,3 +123,18 @@ signed wrapper, duplicate plist keys, unexpected metadata, additional actions
 or any unsupported representation remains unverified. A match does not
 attest the signature, installed identity, system execution or visible output;
 no automatic import, export, execution or approval follows from it.
+
+### Freshness boundary for the built-in App Shortcut probe
+
+The optional host-side system probe (`plugins/iphone-connect/scripts/system-shortcut-probe.py`)
+checks the same journal twice: before navigation and again immediately before
+status dispatch. Any changed identity, timestamp, stage, appearance or
+disappearance blocks the status tap; navigation alone is not a status run.
+A completion must have a different task ID, a creation timestamp newer than
+any baseline and inside the actual dispatch-to-observation window. There is
+no clock-skew grace period; unsynchronized clocks or observed rollback leave
+the outcome unverified. Keep all other status runs stopped during the test:
+these checks and the exact-ID MCP lookup are correlation, not an atomic
+cross-process lock or proof of the origin of a concurrent task. The probe
+still targets only the built-in App Shortcut, not the five-action library
+entry. It never retries an uncertain action.
