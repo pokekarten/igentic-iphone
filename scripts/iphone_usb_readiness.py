@@ -16,12 +16,14 @@ import sys
 import tempfile
 from pathlib import Path
 
-from iphone_wireless_readiness import mobilecli_probe
+from iphone_wireless_readiness import (mobilecli_probe, require_successful_coredevice_envelope,
+                                       unique_object)
 
 
 def coredevice_usb_summary(payload: dict) -> dict:
     if not isinstance(payload, dict) or not isinstance(payload.get("result", {}), dict):
         raise ValueError("Invalid CoreDevice response")
+    require_successful_coredevice_envelope(payload)
     rows = payload.get("result", {}).get("devices", [])
     if not isinstance(rows, list):
         raise ValueError("Invalid CoreDevice device list")
@@ -87,7 +89,7 @@ def coredevice_probe() -> dict:
             )
             if process.returncode:
                 return {"error": "coredevice_failed"}
-            return coredevice_usb_summary(json.loads(output_file.read_text()))
+            return coredevice_usb_summary(json.loads(output_file.read_text(), object_pairs_hook=unique_object))
         except subprocess.TimeoutExpired:
             return {"error": "coredevice_timeout"}
         except (OSError, ValueError, TypeError, KeyError):

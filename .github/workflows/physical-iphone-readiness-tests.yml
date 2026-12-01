@@ -5,6 +5,10 @@ on:
     paths:
       - "scripts/check-physical-iphone-readiness.py"
       - "tests/test_physical_iphone_readiness.py"
+      - "scripts/iphone_usb_readiness.py"
+      - "scripts/iphone_wireless_readiness.py"
+      - "scripts/test_iphone_usb_readiness.py"
+      - "scripts/test_iphone_wireless_readiness.py"
       - ".github/workflows/physical-iphone-readiness-tests.yml"
 
 permissions:
@@ -37,6 +41,7 @@ jobs:
           set -euo pipefail
           python3 -m py_compile scripts/check-physical-iphone-readiness.py tests/test_physical_iphone_readiness.py
           python3 -m unittest discover -s tests -p 'test_physical_iphone_readiness.py' -v
+          python3 -m unittest discover -s scripts -p 'test_iphone_*_readiness.py' -v
 
       - name: Assert no-device preflight fails closed
         shell: bash

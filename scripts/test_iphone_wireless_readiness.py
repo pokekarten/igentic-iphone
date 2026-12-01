@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Deterministic offline tests; no device, network or Apple account required."""
+import json
 import unittest
 
-from iphone_wireless_readiness import coredevice_summary, mobilecli_summary, readiness
+from iphone_wireless_readiness import coredevice_summary, mobilecli_summary, readiness, unique_object
 
 
 def example_device(*, kind="iPhone", reality="physical", transport=None, tunnel="unavailable", paired=True):
@@ -112,6 +113,18 @@ class WirelessReadinessTests(unittest.TestCase):
     def test_invalid_mobilecli_payload_fails_closed(self):
         with self.assertRaises(ValueError):
             mobilecli_summary({"status": "ok", "data": {"devices": "private"}})
+
+    def test_explicit_unsuccessful_envelope_rejects_ready_looking_phone(self):
+        payload = {"result": {"devices": [example_device(transport="localNetwork", tunnel="connected")]}}
+        for info in (None, {}, {"outcome": "failure"}):
+            with self.subTest(info=info), self.assertRaises(ValueError):
+                coredevice_summary({**payload, "info": info})
+        self.assertTrue(coredevice_summary({**payload, "info": {"outcome": "success"}})[
+            "physical_wireless_tunnel_paired"])
+
+    def test_duplicate_discovery_fields_rejected_without_value(self):
+        with self.assertRaisesRegex(ValueError, "^duplicate discovery JSON field$"):
+            json.loads('{"status":"PRIVATE","status":"ok"}', object_pairs_hook=unique_object)
 
     def test_empty_result_fails_closed(self):
         self.assertFalse(coredevice_summary({})["physical_registered"])

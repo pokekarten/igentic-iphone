@@ -16,9 +16,28 @@ import sys
 import tempfile
 
 
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate discovery JSON field")
+        result[key] = value
+    return result
+
+
+def require_successful_coredevice_envelope(payload):
+    # Older result-only fixtures remain supported; explicit failure must not
+    # be promoted to readiness by a partial device list.
+    if "info" in payload:
+        info = payload["info"]
+        if not isinstance(info, dict) or info.get("outcome") != "success":
+            raise ValueError("unverified CoreDevice outcome")
+
+
 def coredevice_summary(payload: dict) -> dict:
     if not isinstance(payload, dict) or not isinstance(payload.get("result", {}), dict):
         raise ValueError("Invalid CoreDevice response")
+    require_successful_coredevice_envelope(payload)
     rows = payload.get("result", {}).get("devices", [])
     if not isinstance(rows, list):
         raise ValueError("Invalid CoreDevice device list")
@@ -83,7 +102,7 @@ def coredevice_probe() -> dict:
             )
             if completed.returncode != 0:
                 return {"error": "coredevice_failed"}
-            return coredevice_summary(json.loads(output_file.read_text()))
+            return coredevice_summary(json.loads(output_file.read_text(), object_pairs_hook=unique_object))
         except subprocess.TimeoutExpired:
             return {"error": "coredevice_timeout"}
         except (OSError, ValueError, KeyError, TypeError):
@@ -109,7 +128,7 @@ def mobilecli_probe() -> dict:
         )
         if completed.returncode != 0:
             return {"error": "mobilecli_failed_or_not_cached"}
-        return mobilecli_summary(json.loads(completed.stdout))
+        return mobilecli_summary(json.loads(completed.stdout, object_pairs_hook=unique_object))
     except subprocess.TimeoutExpired:
         return {"error": "mobilecli_timeout"}
     except (OSError, ValueError, KeyError, TypeError):

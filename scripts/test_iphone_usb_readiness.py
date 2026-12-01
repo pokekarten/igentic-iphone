@@ -124,6 +124,14 @@ class USBReadinessTests(unittest.TestCase):
             with self.subTest(payload=type(bad).__name__):
                 self.assertRaises(ValueError, coredevice_usb_summary, bad)
 
+    def test_explicit_unsuccessful_envelope_rejects_ready_looking_phone(self):
+        payload = {"result": {"devices": [iphone()]}}
+        for info in (None, {}, {"outcome": "failure"}):
+            with self.subTest(info=info), self.assertRaises(ValueError):
+                coredevice_usb_summary({**payload, "info": info})
+        self.assertTrue(coredevice_usb_summary({**payload, "info": {"outcome": "success"}})[
+            "physical_wired_tunnel_available"])
+
     def test_invalid_payload_fails_closed(self):
         self.assertRaises(ValueError, coredevice_usb_summary,
                           {"result": {"devices": "not a list"}})
