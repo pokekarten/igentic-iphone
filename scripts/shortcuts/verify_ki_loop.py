@@ -28,6 +28,18 @@ def expected_answer(task):
     return f"IGENTIC-CHECK-{marker} {int(a) + int(b)}"
 
 
+def expected_prompt(task):
+    # Mirror Build 16's AgentLoopShortcutExchangeStore.modelPrompt exactly.
+    return (
+        "Du beantwortest eine Frage aus einem iGentic-Kurzbefehl.\n"
+        "Gib eine hilfreiche kurze Antwort auf Deutsch als reinen Text zurück.\n"
+        "Du hast KEINEN direkten Zugriff auf das iPhone, kannst keine Befehle\n"
+        "ausführen und darfst keinen Erfolg einer Geräteaktion behaupten.\n"
+        "Deine Antwort wird ausschließlich in iGentic zur manuellen Prüfung gespeichert.\n\n"
+        "Aufgabe:\n" + task
+    )
+
+
 def unique_object(pairs):
     result = {}
     for key, value in pairs:
@@ -64,7 +76,7 @@ def finite_number(value):
     return value
 
 
-def verify(before, after, task, ticket_id, observed, start, dispatch, end):
+def verify(before, after, task, ticket_id, observed, start, dispatch, end, ticket, model_input):
     """Return only on matching fresh synthetic evidence; all times are Unix seconds."""
     expected = expected_answer(task)
     start, dispatch, end = map(finite_number, (start, dispatch, end))
@@ -72,6 +84,12 @@ def verify(before, after, task, ticket_id, observed, start, dispatch, end):
     canonical_id = str(uuid.UUID(original_id))
     if original_id.lower() != canonical_id or ticket_id != canonical_id:
         raise ValueError("ticket ID mismatch")
+    prompt = expected_prompt(task)
+    if (not isinstance(ticket, dict) or set(ticket) != {"schema", "taskId", "prompt"}
+            or type(ticket["schema"]) is not int or ticket["schema"] != 1
+            or ticket["taskId"] != ticket_id or ticket["prompt"] != prompt
+            or model_input != prompt):
+        raise ValueError("ticket or model input mismatch")
     if after["id"] != original_id or before["task"] != task or after["task"] != task:
         raise ValueError("exchange mismatch")
     created = finite_number(before["createdAt"])
@@ -93,7 +111,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("new", help="Generate a fresh synthetic task locally")
     check = commands.add_parser("verify", help="Compare independently captured evidence")
-    for name in ("before", "after", "task", "ticket-id", "observed"):
+    for name in ("before", "after", "task", "ticket-id", "observed", "ticket", "model-input"):
         check.add_argument("--" + name, required=True)
     for name in ("start", "dispatch", "end"):
         check.add_argument("--" + name, required=True, type=float)
@@ -103,7 +121,9 @@ def main():
         return 0
     try:
         verify(journal(args.before), journal(args.after), args.task, args.ticket_id,
-               read_private_copy(args.observed, 8192), args.start, args.dispatch, args.end)
+               read_private_copy(args.observed, 8192), args.start, args.dispatch, args.end,
+               json.loads(read_private_copy(args.ticket, 8192), object_pairs_hook=unique_object),
+               read_private_copy(args.model_input, 8192))
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
         print("journalCorrelation=FAIL providerOrigin=NOT_ATTESTED")
         return 1

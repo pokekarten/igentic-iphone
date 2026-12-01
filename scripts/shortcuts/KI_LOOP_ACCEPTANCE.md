@@ -23,8 +23,13 @@ overwrite the PONG Link or guess Apple's private action serialization.
    parse it out of the model answer, hardcode it, or use the receipt as answer.
 7. Optional local Show Result bound directly to step 5, not step 6, for
    independent observation. For the physical test only, a local Show Result
-   of step 3 before step 5 may be used to record the exact ticket ID. Neither
-   display is a provider attestation; do not enter the expected answer manually.
+   of step 3 before step 5 may be used to record the exact ticket ID. Also
+   capture the raw output of step 1 (ticket.json) and the exact text of the
+   Magic Variable bound to step 5 (model-input.txt), locally only, using the
+   same execution. Inspect the actual binding in the editor: observing a
+   variable alone does not establish that the model received it. No trailing
+   newline may be added to model-input.txt. These observations are not a
+   provider attestation; do not enter the expected answer manually.
 
 Use a fresh synthetic challenge from `python3 scripts/shortcuts/verify_ki_loop.py new`.
 Keep all other KI runs stopped. Record Unix time START before preparing that
@@ -35,7 +40,8 @@ after preparation and BEFORE running the shortcut (before.json).
 Record DISPATCH time immediately before Play. Observe actual ChatGPT selection
 and actual response; record response independently from the model-output
 display as observed.txt, never from the journal or expected answer. Record
-the ticket variable separately. After one run copy the same journal to
+the ticket variable and the two input observations separately, without
+reconstructing them from the journal or expected prompt. After one run copy the same journal to
 after.json via the existing authorized CoreDevice read path, then record END.
 All times must use synchronized clocks. Keep copies in a private local
 directory (umask 077); no private data, no raw journal in GitHub.
@@ -43,13 +49,18 @@ directory (umask 077); no private data, no raw journal in GitHub.
     python3 scripts/shortcuts/verify_ki_loop.py verify \
       --before /private/test/before.json --after /private/test/after.json \
       --task "$TASK" --ticket-id "$TICKET_ID" --observed /private/test/observed.txt \
+      --ticket /private/test/ticket.json --model-input /private/test/model-input.txt \
       --start "$START" --dispatch "$DISPATCH" --end "$END"
 
 TASK is the exact newly generated instruction; TICKET_ID is the actual
 lowercase variable, not a new UUID. Verifier checks the unchanged journal
 identity, original task, creation/answer timestamps, 30-minute expiry,
-freshness window, and arithmetic challenge against the separately observed
-model output. It does NOT certify ChatGPT origin. End-to-end PASS requires
+freshness window, full schema-1 ticket, exact Build 16 prompt wrapper, and
+arithmetic challenge against the separately observed model output. Captured
+model input must match the ticket prompt exactly: the ID and the whole JSON
+package are rejected as model input. This checks captured local evidence,
+not network traffic; actual editor binding and provider execution must still
+be observed independently. It does NOT certify ChatGPT origin. End-to-end PASS requires
 both actual observed ChatGPT execution and journalCorrelation=PASS. A
 synthetic offline fixture, URL, receipt, or old answer is insufficient.
 
