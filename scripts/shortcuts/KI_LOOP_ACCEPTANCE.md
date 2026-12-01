@@ -72,3 +72,32 @@ remote write, provider/account change, or new permissions are required by
 the verifier. Existing native rejection tests remain unchanged.
 
 Host-only tests: `python3 -m unittest discover -s scripts/shortcuts -p 'test_verify_ki_loop.py'`.
+
+## Optional local editor scaffold
+
+If the existing iPhone KI Loop is absent, the new helper can prepare only
+the four local actions (ticket, dictionary, taskId, prompt), using the
+same signed-app identity and candidate token encoding as the status factory.
+It first checks the real build metadata for both KI ticket and answer
+intents, including the two required String parameters and background mode.
+
+    python3 scripts/shortcuts/ki_loop_scaffold.py --metadata /path/to/iGentic.app/Metadata.appintents/extract.actionsdata
+
+    python3 scripts/shortcuts/ki_loop_scaffold.py --app /path/to/iGentic.app --output /private/new/ki-loop-unsigned.shortcut
+
+The second command requires the existing signed app and a new path in a
+private directory. It does not sign, import or run anything. This is a
+candidate encoding, not an accepted Apple workflow. Inspect it, then use
+the supported Apple signing/import flow only with owner consent (see README).
+It has the separate name "iGentic KI Loop Vorlage"; never replace the PONG
+Link or another existing owner shortcut. Open its editor without Play.
+Confirm both extracted variables refer to the same dictionary. Add Use
+Model / ChatGPT with prompt only, then the native receiver with the actual
+model output and original ID. Add the separate local observations from
+the acceptance procedure above; review all bindings before one test run.
+Rename the completed shortcut to "iGentic KI Loop" only if that name is
+not already in use. No private action serialization is invented for ChatGPT;
+the owner editor must supply it. The scaffold alone has no provider or
+receiver and cannot qualify an acceptance pass.
+
+Fixture tests: `python3 -m unittest discover -s scripts/shortcuts -p 'test_ki_loop_scaffold.py'`.
