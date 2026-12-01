@@ -5,12 +5,19 @@ import XCTest
 /// Out-of-process system-level integration test, not an in-app direct call.
 @available(iOS 27.0, *)
 final class iGenticAppIntentsTests: XCTestCase {
+    /// The physical runner supplies the installed app identity through its
+    /// xctestrun EnvironmentVariables. The simulator uses the repository ID.
+    private var targetBundleIdentifier: String {
+        ProcessInfo.processInfo.environment["IGENTIC_UI_TEST_TARGET_BUNDLE_ID"]
+            ?? "org.example.iGenticDiagnostics"
+    }
+
     @MainActor
     func testReadOnlyDeviceStatusIntentRunsThroughSystem() async throws {
         let app = XCUIApplication()
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))
-        let definitions = IntentDefinitions(bundleIdentifier: "org.example.iGenticDiagnostics")
+        let definitions = IntentDefinitions(bundleIdentifier: targetBundleIdentifier)
         let status = definitions.intents["iGenticDeviceStatusIntent"]
         let value = try await status.makeIntent().run().value.as(String.self)
         XCTAssertTrue(value.contains("iGentic iPhone: Akku"))
@@ -37,7 +44,7 @@ final class iGenticAppIntentsTests: XCTestCase {
             var output: String?
             for attempt in 0..<6 {
                 do {
-                    let definitions = IntentDefinitions(bundleIdentifier: "org.example.iGenticDiagnostics")
+                    let definitions = IntentDefinitions(bundleIdentifier: targetBundleIdentifier)
                     let diagnostics = definitions.intents["iGenticReadOnlyDiagnosticsIntent"]
                     let result = try await diagnostics.makeIntent().run()
                     output = try result.value.as(String.self)
@@ -67,7 +74,7 @@ final class iGenticAppIntentsTests: XCTestCase {
         // Two completed tasks must have different correlation IDs.
         var previousTaskID: String?
         for _ in 0..<2 {
-            let definitions = IntentDefinitions(bundleIdentifier: "org.example.iGenticDiagnostics")
+            let definitions = IntentDefinitions(bundleIdentifier: targetBundleIdentifier)
             let intent = definitions.intents["iGenticRunLocalStatusLoopIntent"]
             let output = try await intent.makeIntent().run().value.as(String.self)
             let payload = try XCTUnwrap(
@@ -94,7 +101,7 @@ final class iGenticAppIntentsTests: XCTestCase {
         let app = XCUIApplication()
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))
-        let definitions = IntentDefinitions(bundleIdentifier: "org.example.iGenticDiagnostics")
+        let definitions = IntentDefinitions(bundleIdentifier: targetBundleIdentifier)
         let intent = definitions.intents["iGenticRunLocalDiagnosticAgentIntent"]
         // Dispatch only once; never retry a model call with uncertain outcome.
         let output = try await intent.makeIntent().run().value.as(String.self)
@@ -155,7 +162,7 @@ final class iGenticAppIntentsTests: XCTestCase {
             // transient system registration code, never arbitrary failures.
             for attempt in 0..<6 {
                 do {
-                    let definitions = IntentDefinitions(bundleIdentifier: "org.example.iGenticDiagnostics")
+                    let definitions = IntentDefinitions(bundleIdentifier: targetBundleIdentifier)
                     let readiness = definitions.intents["iGenticLocalModelReadinessIntent"]
                     let result = try await readiness.makeIntent().run()
                     returned = try result.value.as(String.self)

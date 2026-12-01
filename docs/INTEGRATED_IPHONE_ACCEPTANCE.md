@@ -133,3 +133,17 @@ FAIL, BLOCKED or NOT_TESTED in the human report. A consistency PASS only checks
 metadata agreement; actual observed device evidence, independent review and all
 other release gates are still required. Test Siri, Shortcuts, ChatGPT and model
 inference separately; none inherits a reminder result.
+
+### App Intents tests against an installed development build
+
+The simulator tests default to the repository bundle identifier. For a signed
+physical run, set `IGENTIC_UI_TEST_TARGET_BUNDLE_ID` in the UI test target's
+`EnvironmentVariables` entry in a private copy of the generated
+`.xctestrun` file. Use the same identifier as `UITargetAppBundleIdentifier`.
+Keep device identifiers, signing overrides, and the generated file local.
+
+When using `UseDestinationArtifacts`, install the signed test runner first
+and point the run at the already installed app. This allows AppIntentsTesting
+to resolve the development app's registered intents without replacing the app
+or changing the test source. An AppIntentsTesting pass verifies system intent
+execution. Record Shortcuts catalog visibility and Siri execution separately.
