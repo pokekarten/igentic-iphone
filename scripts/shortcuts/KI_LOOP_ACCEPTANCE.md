@@ -73,6 +73,25 @@ the verifier. Existing native rejection tests remain unchanged.
 
 Host-only tests: `python3 -m unittest discover -s scripts/shortcuts -p 'test_verify_ki_loop.py'`.
 
+## Verify an explicit follow-up (optional, after the first PASS)
+
+Keep the first turn's independently captured `after.json` and END. Do not
+replace a private exchange: use only the completed synthetic test in the
+iGentic inbox. Record the second START, generate a fresh challenge with
+`verify_ki_loop.py new`, enter it in **Nächste Frage oder Aufgabe**, and
+confirm **Ersetzen und lokal vorbereiten**. Repeat the same shortcut and
+independent evidence capture once, saving the second turn in a separate
+private directory. The new prompt must contain only the second task, never
+the previous answer or ID.
+
+Run the same `verify` command with the second turn's arguments, plus
+`--previous-after /private/turn1/after.json --previous-end "$FIRST_END"`.
+`followUpIsolation=PASS` confirms a fresh challenge marker, a distinct
+ticket ID, nonoverlapping evidence windows, and a matching new journal
+response and model input. The first turn still needs its own successful
+verification. The command does not prove which UI action created the second
+ticket or which model executed either turn; observe both independently.
+
 ## Optional local editor scaffold
 
 If the existing iPhone KI Loop is absent, the new helper can prepare only

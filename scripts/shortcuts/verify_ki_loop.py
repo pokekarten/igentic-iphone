@@ -106,6 +106,27 @@ def verify(before, after, task, ticket_id, observed, start, dispatch, end, ticke
         raise ValueError("model output or journal mismatch")
 
 
+def verify_follow_up(previous, previous_end, before, start):
+    """Check chronology and isolation from a separately verified first turn."""
+    old_task = previous["task"]
+    old_answer = expected_answer(old_task)
+    if previous.get("answer") != old_answer:
+        raise ValueError("previous exchange not answered")
+    old_created, old_answered = map(finite_number, (previous["createdAt"], previous.get("answeredAt")))
+    previous_end, start = map(finite_number, (previous_end, start))
+    if (not 0 <= old_answered - old_created <= MAX_AGE
+            or not old_answered + APPLE_EPOCH <= previous_end <= start):
+        raise ValueError("previous exchange outside follow-up window")
+    old_id = str(uuid.UUID(previous["id"]))
+    if previous["id"].lower() != old_id or str(uuid.UUID(before["id"])) == old_id:
+        raise ValueError("follow-up requires a distinct ID")
+    # Require a fresh challenge marker, not merely a different arithmetic sum.
+    old_marker = TASK.fullmatch(old_task).group(1)
+    new_marker = TASK.fullmatch(before["task"]).group(1)
+    if old_marker == new_marker:
+        raise ValueError("follow-up reused challenge marker")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -115,19 +136,29 @@ def main():
         check.add_argument("--" + name, required=True)
     for name in ("start", "dispatch", "end"):
         check.add_argument("--" + name, required=True, type=float)
+    check.add_argument("--previous-after", help="Answered journal from a separately verified first turn")
+    check.add_argument("--previous-end", type=float, help="END of that first turn")
     args = parser.parse_args()
     if args.command == "new":
         print(new_task())
         return 0
     try:
-        verify(journal(args.before), journal(args.after), args.task, args.ticket_id,
+        before = journal(args.before)
+        if (args.previous_after is None) != (args.previous_end is None):
+            raise ValueError("both previous-turn options are required")
+        verify(before, journal(args.after), args.task, args.ticket_id,
                read_private_copy(args.observed, 8192), args.start, args.dispatch, args.end,
                json.loads(read_private_copy(args.ticket, 8192), object_pairs_hook=unique_object),
                read_private_copy(args.model_input, 8192))
+        if args.previous_after is not None:
+            verify_follow_up(journal(args.previous_after), args.previous_end, before, args.start)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
         print("journalCorrelation=FAIL providerOrigin=NOT_ATTESTED")
         return 1
-    print("journalCorrelation=PASS providerOrigin=NOT_ATTESTED")
+    if args.previous_after is not None:
+        print("journalCorrelation=PASS followUpIsolation=PASS providerOrigin=NOT_ATTESTED")
+    else:
+        print("journalCorrelation=PASS providerOrigin=NOT_ATTESTED")
     return 0
 
 

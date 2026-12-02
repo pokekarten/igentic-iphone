@@ -1,10 +1,12 @@
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 import uuid
 from pathlib import Path
 
-from verify_ki_loop import APPLE_EPOCH, expected_answer, expected_prompt, journal, new_task, verify
+from verify_ki_loop import APPLE_EPOCH, expected_answer, expected_prompt, journal, new_task, verify, verify_follow_up
 
 
 class KILoopAcceptanceTests(unittest.TestCase):
@@ -79,6 +81,54 @@ class KILoopAcceptanceTests(unittest.TestCase):
     def test_no_arbitrary_user_task(self):
         with self.assertRaises(ValueError):
             self.check(task="Private task")
+
+    def previous(self):
+        # A fixed distinct marker, independent of the random current fixture.
+        marker = "AAAAAAAA" if "IGENTIC-CHECK-AAAAAAAA" not in self.task else "BBBBBBBB"
+        task = f"Antworte nur mit IGENTIC-CHECK-{marker} und danach einem Leerzeichen und der Summe von 13 und 17."
+        return {"id": str(uuid.uuid4()).upper(), "task": task, "createdAt": 970,
+                "answeredAt": 980, "answer": expected_answer(task)}
+
+    def test_follow_up_rejects_reuse_and_out_of_order_evidence(self):
+        previous = self.previous()
+        previous_end = APPLE_EPOCH + 981
+        verify_follow_up(previous, previous_end, self.before, self.start)
+        reused = dict(self.before, task=previous["task"].replace("13", "19"))
+        for old, end, new in (
+                (previous, previous_end, dict(self.before, id=previous["id"].lower())),
+                (previous, previous_end, reused),
+                (dict(previous, answer=None), previous_end, self.before),
+                (dict(previous, answeredAt=1001), previous_end, self.before),
+                (previous, self.start + 1, self.before),
+                (previous, float("nan"), self.before)):
+            with self.subTest(old=old, end=end, new=new), self.assertRaises(ValueError):
+                verify_follow_up(old, end, new, self.start)
+
+    def test_follow_up_command(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = {"before": json.dumps(self.before), "after": json.dumps(self.after),
+                    "ticket": json.dumps(self.ticket), "model-input": self.prompt,
+                    "observed": self.answer, "previous-after": json.dumps(self.previous())}
+            for name, value in data.items():
+                (root / name).write_text(value, encoding="utf-8")
+            cmd = [sys.executable, str(Path(__file__).with_name("verify_ki_loop.py")), "verify",
+                   "--task", self.task, "--ticket-id", self.id, "--start", str(self.start),
+                   "--dispatch", str(self.dispatch), "--end", str(self.end)]
+            for name in data.keys() - {"previous-after"}:
+                cmd.extend(("--" + name, str(root / name)))
+            old = ["--previous-after", str(root / "previous-after")]
+            end = ["--previous-end", str(APPLE_EPOCH + 981)]
+            for args, code, output in (
+                    ([], 0, "journalCorrelation=PASS providerOrigin=NOT_ATTESTED"),
+                    (old + end, 0, "journalCorrelation=PASS followUpIsolation=PASS providerOrigin=NOT_ATTESTED"),
+                    (old, 1, "journalCorrelation=FAIL providerOrigin=NOT_ATTESTED"),
+                    (end, 1, "journalCorrelation=FAIL providerOrigin=NOT_ATTESTED")):
+                with self.subTest(args=args):
+                    result = subprocess.run(cmd + args, capture_output=True, text=True, check=False)
+                    self.assertEqual(result.returncode, code)
+                    self.assertEqual(result.stdout.strip(), output)
+                    self.assertEqual(result.stderr, "")
 
 
 if __name__ == "__main__":
