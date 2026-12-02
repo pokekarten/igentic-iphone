@@ -202,6 +202,16 @@ jobs:
         working-directory: ios
         run: swift test
 
+      - name: Provision Python 3 for CLI smoke tests in the Swift container
+        run: |
+          set -euo pipefail
+          # The official Swift image does not include Python on every tag.
+          if ! command -v python3 >/dev/null 2>&1; then
+            apt-get update
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3
+          fi
+          python3 --version
+
       - name: Exercise portable agent CLI end to end on Linux
         run: |
           set -euo pipefail

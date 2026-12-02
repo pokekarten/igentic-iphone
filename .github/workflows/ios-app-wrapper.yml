@@ -160,30 +160,13 @@ jobs:
         run: |
           bash scripts/smoke-ios-simulator.sh
 
-      - name: Execute both iOS 27 system-level UI acceptance tests
+      - name: Execute iOS 27 UI and KI system tests with independent journal verification
         run: |
           set -euo pipefail
+          simulator_udid="${IGENTIC_SIMULATOR_UDID:?Isolated simulator step must complete}"
           : "${IOS27_MATCHED_RUNTIME:?The matched Xcode/iOS preflight must complete}"
-          simulator_udid="${IGENTIC_SIMULATOR_UDID:?Isolated simulator step must complete}"
-          # Run the two fixed, synthetic-only paths, never a physical device.
-          # Use a separate derived-data directory from the unsigned build.
-          # The Xcode test runner requires simulator ad-hoc code signing.
-          xcodebuild \
-            -project app/iGenticDiagnostics/iGenticDiagnostics.xcodeproj \
-            -scheme iGenticDiagnostics \
-            -configuration Debug \
-            -destination "platform=iOS Simulator,id=${simulator_udid}" \
-            -derivedDataPath "${RUNNER_TEMP}/iGenticSystemTestDerivedData" \
-            -parallel-testing-enabled NO \
-            -only-testing:iGenticDiagnosticsUITests/DiagnosticsUITests \
-            -only-testing:iGenticDiagnosticsUITests/iGenticAppIntentsTests \
-            CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- -jobs 2 test
-
-      - name: Exercise KI reply intents and independently verify synthetic simulator journal
-        run: |
-          set -euo pipefail
-          simulator_udid="${IGENTIC_SIMULATOR_UDID:?Isolated simulator step must complete}"
-          # Xcode may shut down the simulator after either test invocation.
+          # One Xcode invocation keeps App Intents registration in the same
+          # test session. Xcode may shut down the simulator afterward.
           # Reboot only the disposable CI simulator, preserving its app data.
           ensure_booted() {
             python3 - "$simulator_udid" <<'PYBOOT'
@@ -212,6 +195,8 @@ jobs:
             -destination "platform=iOS Simulator,id=${simulator_udid}" \
             -derivedDataPath "${RUNNER_TEMP}/iGenticSystemTestDerivedData" \
             -parallel-testing-enabled NO \
+            -only-testing:iGenticDiagnosticsUITests/DiagnosticsUITests \
+            -only-testing:iGenticDiagnosticsUITests/iGenticAppIntentsTests \
             -only-testing:iGenticDiagnosticsUITests/iGenticKIExchangeSystemTests/testSyntheticReplyReturnsToOriginalTicketThroughSystem \
             CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- -jobs 2 test | tee "$log"
           ensure_booted

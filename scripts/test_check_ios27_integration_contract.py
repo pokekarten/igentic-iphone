@@ -97,6 +97,11 @@ class CombinedIOS27ContractTests(unittest.TestCase):
                 (self.root / path).write_text(changed)
                 self.assertTrue(any("bounded simulator boot gate" in x for x in check_integration(self.root)))
 
+    def test_ki_and_ui_tests_require_one_serial_session(self):
+        path = ".github/workflows/ios-app-wrapper.yml"
+        self.change(path, "-parallel-testing-enabled NO", "-parallel-testing-enabled YES")
+        self.assertTrue(any("one serial Xcode session" in x for x in check_integration(self.root)))
+
     def test_workflow_must_not_target_physical_device(self):
         path = ".github/workflows/ios-app-wrapper.yml"
         self.change(path, "platform=iOS Simulator,id=", "platform=iOS,id=")

@@ -106,7 +106,7 @@ def check_integration(root: Path = ROOT) -> list[str]:
         errors.append("Swift policy bridge must depend on AgentCore")
     workflow = read(".github/workflows/ios-app-wrapper.yml")
     acceptance_requirements = (
-        "Execute both iOS 27 system-level UI acceptance tests",
+        "Execute iOS 27 UI and KI system tests with independent journal verification",
         "select_ios27_simulator.py",
         "-only-testing:iGenticDiagnosticsUITests/DiagnosticsUITests",
         "-only-testing:iGenticDiagnosticsUITests/iGenticAppIntentsTests",
@@ -121,12 +121,14 @@ def check_integration(root: Path = ROOT) -> list[str]:
     )
     for requirement in acceptance_requirements:
         if requirement not in workflow:
-            errors.append(f"iOS App Wrapper must execute both simulator system tests: {requirement}")
-    if workflow.count("platform=iOS Simulator,id=") != 2 or "platform=iOS,id=" in workflow:
-        errors.append("both system test invocations must target a selected iOS simulator, not a physical phone")
-    if workflow.count("CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-") != 2:
-        errors.append("both simulator test invocations require CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-")
-    # Xcode shuts down the simulator between runs. Both container lookups
+            errors.append(f"iOS App Wrapper must execute simulator system tests: {requirement}")
+    if workflow.count("platform=iOS Simulator,id=") != 1 or "platform=iOS,id=" in workflow:
+        errors.append("the combined system test invocation must target a selected iOS simulator, not a physical phone")
+    if workflow.count("CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-") != 1:
+        errors.append("the combined simulator test invocation requires CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-")
+    if workflow.count("-parallel-testing-enabled NO") != 1 or workflow.count("-jobs 2 test | tee") != 1:
+        errors.append("all simulator system tests must share one serial Xcode session and captured log")
+    # Xcode may shut down the simulator after tests. Both container lookups
     # must be preceded by the bounded boot gate, including final readback.
     boot_gate = '          ensure_booted\n          container="$(xcrun simctl get_app_container '
     if workflow.count(boot_gate) != 2 or '"bootstatus", sys.argv[1], "-b"' not in workflow or 'timeout=240, check=True' not in workflow:
