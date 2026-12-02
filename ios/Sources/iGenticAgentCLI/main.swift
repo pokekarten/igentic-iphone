@@ -10,7 +10,7 @@ import Glibc
 // Output contains selected local evidence; use only in a private terminal.
 let args = Array(CommandLine.arguments.dropFirst())
 if args == ["--help"] {
-    publish("Usage: iGenticAgentCLI report WORKSPACE literal|allTerms|adaptive QUERY\nCheckpoint: iGenticAgentCLI checkpoint STATE WORKSPACE literal|allTerms|adaptive QUERY\nStatus: iGenticAgentCLI status STATE\nRestart interrupted read with fresh input: iGenticAgentCLI restart STATE ID WORKSPACE literal|allTerms|adaptive QUERY\nQueue: iGenticAgentCLI queue-add|queue-list|queue-prune STATE\nRun first slot: iGenticAgentCLI queue-run STATE ID WORKSPACE literal|allTerms|adaptive QUERY\nRestart first slot: iGenticAgentCLI queue-restart STATE ID ATTEMPT WORKSPACE literal|allTerms|adaptive QUERY\nCancel abandoned checkpoint: iGenticAgentCLI cancel STATE ID\nCancel first queue slot: iGenticAgentCLI queue-cancel STATE ID [ATTEMPT]\nBatch: iGenticAgentCLI queue-batch STATE WORKSPACE (JSON array of id, mode, query on stdin; results as JSON lines)\nSubmit new batch: iGenticAgentCLI queue-submit STATE WORKSPACE (JSON array of mode, query on stdin; reserved IDs on stderr)\nNote overview: iGenticAgentCLI note-excerpt WORKSPACE NAME\nVerify saved report: iGenticAgentCLI verify-report WORKSPACE NAME (counts only; not authenticated provenance)\nSTATE must be an existing owner-private directory. Local read-only evidence task. Use synthetic queries; command arguments and output may be visible to local processes or logs.")
+    publish("Usage: iGenticAgentCLI report WORKSPACE literal|allTerms|adaptive QUERY\nHost KI exchange (no network/model call): ki-begin STATE (task on stdin), ki-ticket STATE, ki-receive STATE ID (answer on stdin), ki-status STATE, ki-review STATE, ki-followup STATE ID (new task on stdin), ki-discard STATE ID pending|answered. Ticket/review output contains local text; never forward automatically.\nCheckpoint: iGenticAgentCLI checkpoint STATE WORKSPACE literal|allTerms|adaptive QUERY\nStatus: iGenticAgentCLI status STATE\nRestart interrupted read with fresh input: iGenticAgentCLI restart STATE ID WORKSPACE literal|allTerms|adaptive QUERY\nQueue: iGenticAgentCLI queue-add|queue-list|queue-prune STATE\nRun first slot: iGenticAgentCLI queue-run STATE ID WORKSPACE literal|allTerms|adaptive QUERY\nRestart first slot: iGenticAgentCLI queue-restart STATE ID ATTEMPT WORKSPACE literal|allTerms|adaptive QUERY\nCancel abandoned checkpoint: iGenticAgentCLI cancel STATE ID\nCancel first queue slot: iGenticAgentCLI queue-cancel STATE ID [ATTEMPT]\nBatch: iGenticAgentCLI queue-batch STATE WORKSPACE (JSON array of id, mode, query on stdin; results as JSON lines)\nSubmit new batch: iGenticAgentCLI queue-submit STATE WORKSPACE (JSON array of mode, query on stdin; reserved IDs on stderr)\nNote overview: iGenticAgentCLI note-excerpt WORKSPACE NAME\nVerify saved report: iGenticAgentCLI verify-report WORKSPACE NAME (counts only; not authenticated provenance)\nSTATE must be an existing owner-private directory. Local read-only evidence task. Use synthetic queries; command arguments and output may be visible to local processes or logs.")
     exit(0)
 }
 func fail(_ message: String, code: Int32) -> Never {
@@ -25,6 +25,57 @@ func publish(_ line: String) {
         fail("Result delivery failed; output may be incomplete and local state may already have changed. Inspect persisted status before retrying.", code: 5)
     }
 }
+#if os(macOS) || os(Linux)
+if let command = args.first, ["ki-begin", "ki-ticket", "ki-receive", "ki-status",
+                              "ki-review", "ki-followup", "ki-discard"].contains(command) {
+    let count = command == "ki-discard" ? 4 :
+        (["ki-receive", "ki-followup"].contains(command) ? 3 : 2)
+    guard args.count == count, !args[1].isEmpty else { fail("Invalid arguments. See --help.", code: 2) }
+    let id = count >= 3 ? UUID(uuidString: args[2]) : nil
+    guard count == 2 || id != nil else { fail("Invalid task ID.", code: 2) }
+    if command == "ki-discard", !["pending", "answered"].contains(args[3]) {
+        fail("Invalid discard stage.", code: 2)
+    }
+    func readText(limit: Int) throws -> String {
+        var data = Data()
+        while data.count <= limit {
+            guard let chunk = try FileHandle.standardInput.read(upToCount: limit + 1 - data.count),
+                  !chunk.isEmpty else { break }
+            data.append(chunk)
+        }
+        guard data.count <= limit, let text = String(data: data, encoding: .utf8) else {
+            throw HostKIExchange.Failure.invalidInput
+        }
+        return text
+    }
+    func json<T: Encodable>(_ value: T) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return String(decoding: try encoder.encode(value), as: UTF8.self)
+    }
+    do {
+        let exchange = try HostKIExchange(directory: URL(fileURLWithPath: args[1], isDirectory: true))
+        let result: String
+        switch command {
+        case "ki-begin": result = try exchange.begin(task: readText(limit: AgentLoopShortcutExchangeStore.maximumTaskBytes))
+        case "ki-ticket": result = try exchange.ticket()
+        case "ki-receive": result = try exchange.receive(answer: readText(limit: AgentLoopShortcutExchangeStore.maximumAnswerBytes), taskID: args[2])
+        case "ki-status": result = try json(exchange.status())
+        case "ki-review": result = try json(exchange.review())
+        case "ki-followup":
+            guard let id else { fail("Invalid task ID.", code: 2) }
+            result = try exchange.followUp(task: readText(limit: AgentLoopShortcutExchangeStore.maximumTaskBytes), after: id)
+        case "ki-discard":
+            guard let id else { fail("Invalid task ID.", code: 2) }
+            try exchange.discard(id: id, answered: args[3] == "answered")
+            result = "status=discarded"
+        default: fail("Invalid arguments. See --help.", code: 2)
+        }
+        publish(result)
+        exit(0)
+    } catch { fail("KI exchange not completed. Inspect local status before retrying.", code: 4) }
+}
+#endif
 if args.first == "verify-report" {
     guard args.count == 3, !args[1].isEmpty else { fail("Invalid arguments. See --help.", code: 2) }
     do {

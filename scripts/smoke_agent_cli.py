@@ -147,6 +147,94 @@ class AgentCLISmoke(unittest.TestCase):
             source.write_bytes(self.note)
             report.unlink()
 
+    def test_ki_exchange_across_processes_with_fresh_followup(self):
+        def run(command, *args, **kwargs):
+            return self.invoke(command, self.state, *args, **kwargs)
+        self.assertEqual(json.loads(run("ki-status").stdout), {"stage": "empty"})
+        first = json.loads(run("ki-begin", data="Erster synthetischer Auftrag").stdout)
+        self.assertEqual(set(first), {"schema", "taskId", "prompt"})
+        self.assertEqual(first["schema"], 1)
+        first_id = first["taskId"]
+        self.assertEqual(str(uuid.UUID(first_id)), first_id)
+        self.assertNotIn(first_id, first["prompt"])
+        self.assertEqual(json.loads(run("ki-ticket").stdout), first)
+        journal = self.state / "host-ki-exchange-v1.json"
+        original = journal.read_bytes()
+        self.assertEqual(journal.stat().st_mode & 0o777, 0o600)
+        for command, args, data in (("ki-begin", (), "Andere Aufgabe"),
+                                    ("ki-receive", (str(uuid.uuid4()),), "Falsche Antwort"),
+                                    ("ki-followup", (first_id,), "Zu früh"),
+                                    ("ki-review", (), None)):
+            self.assertEqual(run(command, *args, data=data, code=4).stdout, "")
+            self.assertEqual(journal.read_bytes(), original)
+        receipt = run("ki-receive", first_id, data="IGENTIC-HOST-FIXTURE-ONE").stdout
+        self.assertNotIn("IGENTIC-HOST-FIXTURE-ONE", receipt)
+        self.assertEqual(json.loads(run("ki-status").stdout), {"stage": "answered", "taskID": first_id})
+        self.assertEqual(json.loads(run("ki-review").stdout)["answer"], "IGENTIC-HOST-FIXTURE-ONE")
+        original = journal.read_bytes()
+        for command, args, data in (("ki-receive", (first_id,), "Replay"),
+                                    ("ki-discard", (first_id, "pending"), None),
+                                    ("ki-ticket", (), None),
+                                    ("ki-followup", (str(uuid.uuid4()),), "Falsche ID")):
+            self.assertEqual(run(command, *args, data=data, code=4).stdout, "")
+            self.assertEqual(journal.read_bytes(), original)
+        second = json.loads(run("ki-followup", first_id, data="Zweiter synthetischer Auftrag").stdout)
+        second_id = second["taskId"]
+        self.assertNotEqual(second_id, first_id)
+        self.assertNotIn("IGENTIC-HOST-FIXTURE-ONE", second["prompt"])
+        self.assertNotIn(first_id, second["prompt"])
+        self.assertEqual(run("ki-receive", first_id, data="Verspätet", code=4).stdout, "")
+        self.assertEqual(run("ki-discard", first_id, "answered", code=4).stdout, "")
+        run("ki-receive", second_id, data="IGENTIC-HOST-FIXTURE-TWO")
+        self.assertEqual(json.loads(run("ki-review").stdout)["answer"], "IGENTIC-HOST-FIXTURE-TWO")
+        run("ki-discard", second_id, "answered")
+        self.assertEqual(json.loads(run("ki-status").stdout), {"stage": "empty"})
+        self.assertFalse(journal.exists())
+
+    def test_ki_exchange_rejects_bad_input_and_unsafe_directories(self):
+        journal = self.state / "host-ki-exchange-v1.json"
+        for payload in ("", "x" * 2049, "Kontonummer DE89 3704 0044 0532 0130 00", "Hallo\x1b"):
+            result = self.invoke("ki-begin", self.state, data=payload, code=4)
+            self.assertEqual(result.stdout, "")
+            self.assertFalse(journal.exists())
+            if payload:
+                self.assertNotIn(payload, result.stderr)
+        missing = self.root / "missing"
+        self.assertEqual(self.invoke("ki-begin", missing, data="Test", code=4).stdout, "")
+        self.assertFalse(missing.exists())
+        link = self.root / "state-link"
+        link.symlink_to(self.state, target_is_directory=True)
+        self.assertEqual(self.invoke("ki-begin", link, data="Test", code=4).stdout, "")
+        self.state.chmod(0o755)
+        self.assertEqual(self.invoke("ki-begin", self.state, data="Test", code=4).stdout, "")
+        self.assertFalse(journal.exists())
+
+    def test_ki_expired_task_and_invalid_answer_preserve_state(self):
+        first = json.loads(self.invoke("ki-begin", self.state, data="Testauftrag").stdout)
+        task_id = first["taskId"]
+        journal = self.state / "host-ki-exchange-v1.json"
+        original = journal.read_bytes()
+        for payload in ("", "x" * 8193, "Text\x1b"):
+            self.assertEqual(self.invoke("ki-receive", self.state, task_id, data=payload, code=4).stdout, "")
+            self.assertEqual(journal.read_bytes(), original)
+        invalid = subprocess.run([str(self.binary), "ki-receive", str(self.state), task_id],
+                                 input=b"\xff", capture_output=True, timeout=20)
+        self.assertEqual(invalid.returncode, 4)
+        self.assertEqual(invalid.stdout, b"")
+        self.assertEqual(journal.read_bytes(), original)
+        # Age a synthetic journal only; never edit an actual owner journal.
+        old = json.loads(original)
+        old["createdAt"] -= 1900
+        journal.write_text(json.dumps(old))
+        expired = journal.read_bytes()
+        self.assertEqual(json.loads(self.invoke("ki-status", self.state).stdout),
+                         {"stage": "expired", "taskID": task_id})
+        self.assertEqual(self.invoke("ki-ticket", self.state, code=4).stdout, "")
+        self.assertEqual(self.invoke("ki-receive", self.state, task_id, data="Late", code=4).stdout, "")
+        self.assertEqual(journal.read_bytes(), expired)
+        self.invoke("ki-discard", self.state, task_id, "pending")
+        self.assertFalse(journal.exists())
+
     def test_owner_private_state_required(self):
         self.state.chmod(0o755)
         result = self.submit([{"mode": "literal", "query": "Budget"}], code=4)

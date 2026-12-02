@@ -201,3 +201,8 @@ jobs:
       - name: Run Swift tests on Linux
         working-directory: ios
         run: swift test
+
+      - name: Exercise portable agent CLI end to end on Linux
+        run: |
+          set -euo pipefail
+          python3 scripts/smoke_agent_cli.py "$(swift build --package-path ios --show-bin-path)/iGenticAgentCLI"

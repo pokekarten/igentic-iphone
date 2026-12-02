@@ -101,3 +101,39 @@ the owner editor must supply it. The scaffold alone has no provider or
 receiver and cannot qualify an acceptance pass.
 
 Fixture tests: `python3 -m unittest discover -s scripts/shortcuts -p 'test_ki_loop_scaffold.py'`.
+
+## Offline host exchange (not device/provider acceptance)
+
+The portable `iGenticAgentCLI` now uses the same exchange store through a
+host-only adapter. It accepts a manually supplied response from any provider,
+never invokes a provider itself, and never executes model text. Use only a
+trusted existing owner-private directory (`mkdir -m 700`), synthetic inputs,
+and a private terminal. The separate journal is `host-ki-exchange-v1.json`;
+this is not the phone's journal and is never synchronized automatically.
+
+    swift build --package-path ios --product iGenticAgentCLI
+    CLI="$(swift build --package-path ios --show-bin-path)/iGenticAgentCLI"
+    STATE="$(mktemp -d)"
+    TICKET="$(printf '%s' 'Synthetische Aufgabe' | "$CLI" ki-begin "$STATE")"
+    TASK_ID="$(printf '%s' "$TICKET" | python3 -c 'import json,sys; print(json.load(sys.stdin)["taskId"])')"
+    "$CLI" ki-status "$STATE"
+
+Use the actual ID from the ticket, retain it locally and pass only the prompt
+text if manually selecting an approved model. For an offline test, supply a
+fixture instead (not a provider response):
+
+    printf '%s' 'IGENTIC-HOST-FIXTURE' | "$CLI" ki-receive "$STATE" "$TASK_ID"
+    "$CLI" ki-review "$STATE"
+    printf '%s' 'Neue synthetische Aufgabe' | "$CLI" ki-followup "$STATE" "$TASK_ID"
+
+The follow-up requires the current answered ID, creates a new ID, and replaces
+rather than forwards the old answer. `ki-status` emits only stage and ID;
+`ki-ticket` reads the existing pending ticket without redispatch; `ki-review`
+explicitly reveals locally stored text. `ki-discard STATE ID pending|answered`
+requires the matching ID and stage and does not remove a changed exchange.
+An expired pending task is discardable with `pending`. If output delivery
+fails, inspect status; do not blindly repeat the mutation. Do not pipe entire
+ticket JSON to a provider. No credentials or raw evidence belong in GitHub.
+
+The host process smoke tests cover the two-turn exchange and failure paths.
+They do not establish native iPhone or actual model execution.
