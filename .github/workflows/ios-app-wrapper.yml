@@ -34,7 +34,7 @@ jobs:
   simulator-build:
     name: Build and launch diagnostic app in simulator
     runs-on: xcode-27
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       BUNDLE_IDENTIFIER: org.example.iGenticDiagnostics
 
@@ -183,6 +183,17 @@ jobs:
         run: |
           set -euo pipefail
           simulator_udid="${IGENTIC_SIMULATOR_UDID:?Isolated simulator step must complete}"
+          # Xcode may shut down the simulator after either test invocation.
+          # Reboot only the disposable CI simulator, preserving its app data.
+          ensure_booted() {
+            python3 - "$simulator_udid" <<'PYBOOT'
+          import subprocess
+          import sys
+          subprocess.run(["xcrun", "simctl", "bootstatus", sys.argv[1], "-b"],
+                         timeout=240, check=True)
+          PYBOOT
+          }
+          ensure_booted
           container="$(xcrun simctl get_app_container "$simulator_udid" "$BUNDLE_IDENTIFIER" data)"
           journal="$container/Library/Application Support/iGentic/shortcut-ai-exchange-v1.json"
           # Never clear or replace existing state; this test needs an empty disposable simulator.
@@ -203,6 +214,7 @@ jobs:
             -parallel-testing-enabled NO \
             -only-testing:iGenticDiagnosticsUITests/iGenticKIExchangeSystemTests/testSyntheticReplyReturnsToOriginalTicketThroughSystem \
             CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- -jobs 2 test | tee "$log"
+          ensure_booted
           container="$(xcrun simctl get_app_container "$simulator_udid" "$BUNDLE_IDENTIFIER" data)"
           journal="$container/Library/Application Support/iGentic/shortcut-ai-exchange-v1.json"
           python3 scripts/shortcuts/verify_system_ki_journal.py --journal "$journal" --log "$log" --start "$start"

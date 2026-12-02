@@ -126,6 +126,11 @@ def check_integration(root: Path = ROOT) -> list[str]:
         errors.append("both system test invocations must target a selected iOS simulator, not a physical phone")
     if workflow.count("CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-") != 2:
         errors.append("both simulator test invocations require CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-")
+    # Xcode shuts down the simulator between runs. Both container lookups
+    # must be preceded by the bounded boot gate, including final readback.
+    boot_gate = '          ensure_booted\n          container="$(xcrun simctl get_app_container '
+    if workflow.count(boot_gate) != 2 or '"bootstatus", sys.argv[1], "-b"' not in workflow or 'timeout=240, check=True' not in workflow:
+        errors.append("both KI journal container lookups require a bounded simulator boot gate")
     policy = read("ios/Sources/iGenticPluginPolicy/main.swift")
     if "PolicyEngine().decide(" not in policy or "requestedDelegationTarget: .localDevice" not in policy:
         errors.append("Swift policy bridge must invoke AgentCore local-device policy")

@@ -85,6 +85,18 @@ class CombinedIOS27ContractTests(unittest.TestCase):
         self.change(path, "verify_system_ki_journal.py", "unrelated.py")
         self.assertTrue(any("verify_system_ki_journal.py" in x for x in check_integration(self.root)))
 
+    def test_ki_journal_lookups_require_boot_gate(self):
+        path = ".github/workflows/ios-app-wrapper.yml"
+        original = (self.root / path).read_text()
+        gate = '          ensure_booted\n          container='
+        for index in (0, 1):
+            with self.subTest(lookup=index):
+                parts = original.split(gate)
+                self.assertEqual(len(parts), 3)
+                changed = parts[0] + (gate if index else '          container=') + parts[1] + (gate if not index else '          container=') + parts[2]
+                (self.root / path).write_text(changed)
+                self.assertTrue(any("bounded simulator boot gate" in x for x in check_integration(self.root)))
+
     def test_workflow_must_not_target_physical_device(self):
         path = ".github/workflows/ios-app-wrapper.yml"
         self.change(path, "platform=iOS Simulator,id=", "platform=iOS,id=")
