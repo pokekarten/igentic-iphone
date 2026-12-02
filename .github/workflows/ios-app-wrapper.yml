@@ -179,6 +179,34 @@ jobs:
             -only-testing:iGenticDiagnosticsUITests/iGenticAppIntentsTests \
             CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- -jobs 2 test
 
+      - name: Exercise KI reply intents and independently verify synthetic simulator journal
+        run: |
+          set -euo pipefail
+          simulator_udid="${IGENTIC_SIMULATOR_UDID:?Isolated simulator step must complete}"
+          container="$(xcrun simctl get_app_container "$simulator_udid" "$BUNDLE_IDENTIFIER" data)"
+          journal="$container/Library/Application Support/iGentic/shortcut-ai-exchange-v1.json"
+          # Never clear or replace existing state; this test needs an empty disposable simulator.
+          if [[ -e "$journal" || -L "$journal" ]]; then
+            echo "Unexpected pre-existing KI journal; no test dispatched" >&2
+            exit 1
+          fi
+          start="$(python3 -c 'import time; print(time.time())')"
+          umask 077
+          log="$(mktemp "${RUNNER_TEMP}/igentic-ki-system.XXXXXX")"
+          trap 'rm -f "$log"' EXIT
+          xcodebuild \
+            -project app/iGenticDiagnostics/iGenticDiagnostics.xcodeproj \
+            -scheme iGenticDiagnostics \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=${simulator_udid}" \
+            -derivedDataPath "${RUNNER_TEMP}/iGenticSystemTestDerivedData" \
+            -parallel-testing-enabled NO \
+            -only-testing:iGenticDiagnosticsUITests/iGenticKIExchangeSystemTests/testSyntheticReplyReturnsToOriginalTicketThroughSystem \
+            CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- -jobs 2 test | tee "$log"
+          container="$(xcrun simctl get_app_container "$simulator_udid" "$BUNDLE_IDENTIFIER" data)"
+          journal="$container/Library/Application Support/iGentic/shortcut-ai-exchange-v1.json"
+          python3 scripts/shortcuts/verify_system_ki_journal.py --journal "$journal" --log "$log" --start "$start"
+
       - name: Remove isolated iOS simulator
         if: always()
         run: |

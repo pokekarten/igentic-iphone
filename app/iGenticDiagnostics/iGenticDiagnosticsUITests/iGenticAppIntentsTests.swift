@@ -182,3 +182,54 @@ final class iGenticAppIntentsTests: XCTestCase {
         }
     }
 }
+
+#if targetEnvironment(simulator)
+/// Runs only after the existing UI suite on its disposable CI simulator.
+/// No ChatGPT or other model invocation: the reply is a fixed test fixture.
+@available(iOS 27.0, *)
+final class iGenticKIExchangeSystemTests: XCTestCase {
+    @MainActor
+    func testSyntheticReplyReturnsToOriginalTicketThroughSystem() async throws {
+        let app = XCUIApplication()
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))
+        let definitions = IntentDefinitions(bundleIdentifier: "org.example.iGenticDiagnostics")
+        let start = definitions.intents["iGenticStartAILoopIntent"]
+        let read = definitions.intents["iGenticReadAILoopTicketIntent"]
+        let receive = definitions.intents["iGenticReceiveAILoopAnswerIntent"]
+        let task = "Synthetischer Systemtest der KI-Rückgabe."
+        let answer = "IGENTIC-SYSTEM-REPLY"
+        let initial = try await start.makeIntent(instruction: task).run().value.as(String.self)
+        let ticket = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(initial.utf8)) as? [String: Any])
+        XCTAssertEqual(Set(ticket.keys), Set(["schema", "taskId", "prompt"]))
+        XCTAssertEqual(ticket["schema"] as? Int, 1)
+        let taskID = try XCTUnwrap(ticket["taskId"] as? String)
+        XCTAssertEqual(UUID(uuidString: taskID)?.uuidString.lowercased(), taskID)
+        let prompt = try XCTUnwrap(ticket["prompt"] as? String)
+        XCTAssertTrue(prompt.hasSuffix("Aufgabe:\n" + task))
+        XCTAssertFalse(prompt.contains(taskID))
+        let pending = try await read.makeIntent().run().value.as(String.self)
+        XCTAssertEqual(pending, initial)
+        let wrongID = UUID().uuidString.lowercased()
+        XCTAssertNotEqual(wrongID, taskID)
+        do {
+            _ = try await receive.makeIntent(answer: answer, taskID: wrongID).run()
+            XCTFail("Wrong task ID must be rejected")
+        } catch { /* The unchanged pending ticket is checked below. */ }
+        let stillPending = try await read.makeIntent().run().value.as(String.self)
+        XCTAssertEqual(stillPending, initial)
+        // Report only a synthetic correlation ID for independent host readback.
+        print("IGENTIC_SYSTEM_KI_TASK_ID=\(taskID)")
+        let receipt = try await receive.makeIntent(answer: answer, taskID: taskID).run().value.as(String.self)
+        XCTAssertTrue(receipt.contains("Keine iPhone-Aktion ausgeführt"))
+        do {
+            _ = try await receive.makeIntent(answer: "Replay fixture", taskID: taskID).run()
+            XCTFail("Replay must be rejected")
+        } catch { /* The independent journal must retain the first reply. */ }
+        do {
+            _ = try await read.makeIntent().run()
+            XCTFail("Answered ticket must not be sent again")
+        } catch { /* Expected after successful receipt. */ }
+    }
+}
+#endif

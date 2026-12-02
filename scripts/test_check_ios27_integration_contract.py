@@ -80,6 +80,11 @@ class CombinedIOS27ContractTests(unittest.TestCase):
                     "-only-testing:iGenticDiagnosticsUITests/UnknownTest")
         self.assertTrue(any("simulator system tests" in x for x in check_integration(self.root)))
 
+    def test_workflow_must_execute_ki_reply_and_independent_check(self):
+        path = ".github/workflows/ios-app-wrapper.yml"
+        self.change(path, "verify_system_ki_journal.py", "unrelated.py")
+        self.assertTrue(any("verify_system_ki_journal.py" in x for x in check_integration(self.root)))
+
     def test_workflow_must_not_target_physical_device(self):
         path = ".github/workflows/ios-app-wrapper.yml"
         self.change(path, "platform=iOS Simulator,id=", "platform=iOS,id=")

@@ -110,6 +110,8 @@ def check_integration(root: Path = ROOT) -> list[str]:
         "select_ios27_simulator.py",
         "-only-testing:iGenticDiagnosticsUITests/DiagnosticsUITests",
         "-only-testing:iGenticDiagnosticsUITests/iGenticAppIntentsTests",
+        "-only-testing:iGenticDiagnosticsUITests/iGenticKIExchangeSystemTests/testSyntheticReplyReturnsToOriginalTicketThroughSystem",
+        "verify_system_ki_journal.py",
         "CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-",
         "-parallel-testing-enabled NO",
         "Select Xcode 27 paired with an available matching iOS runtime",
@@ -120,8 +122,10 @@ def check_integration(root: Path = ROOT) -> list[str]:
     for requirement in acceptance_requirements:
         if requirement not in workflow:
             errors.append(f"iOS App Wrapper must execute both simulator system tests: {requirement}")
-    if "platform=iOS Simulator,id=" not in workflow:
-        errors.append("system tests must target a selected iOS simulator, not a physical phone")
+    if workflow.count("platform=iOS Simulator,id=") != 2 or "platform=iOS,id=" in workflow:
+        errors.append("both system test invocations must target a selected iOS simulator, not a physical phone")
+    if workflow.count("CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-") != 2:
+        errors.append("both simulator test invocations require CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-")
     policy = read("ios/Sources/iGenticPluginPolicy/main.swift")
     if "PolicyEngine().decide(" not in policy or "requestedDelegationTarget: .localDevice" not in policy:
         errors.append("Swift policy bridge must invoke AgentCore local-device policy")
