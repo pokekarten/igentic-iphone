@@ -105,8 +105,8 @@ Fixture tests: `python3 -m unittest discover -s scripts/shortcuts -p 'test_ki_lo
 ## Offline host exchange (not device/provider acceptance)
 
 The portable `iGenticAgentCLI` now uses the same exchange store through a
-host-only adapter. It accepts a manually supplied response from any provider,
-never invokes a provider itself, and never executes model text. Use only a
+host-only adapter. It accepts a manually supplied response from any provider
+and never executes model text. Use only a
 trusted existing owner-private directory (`mkdir -m 700`), synthetic inputs,
 and a private terminal. The separate journal is `host-ki-exchange-v1.json`;
 this is not the phone's journal and is never synchronized automatically.
@@ -137,3 +137,28 @@ ticket JSON to a provider. No credentials or raw evidence belong in GitHub.
 
 The host process smoke tests cover the two-turn exchange and failure paths.
 They do not establish native iPhone or actual model execution.
+
+### Explicit local model adapter
+
+On an eligible Mac with Apple Foundation Models available, the owner can
+request one local inference for the pending ID:
+
+    "$CLI" ki-run-apple "$STATE" "$TASK_ID"
+
+Use a new pending ticket, not an already answered one. The adapter receives
+only the prompt, uses an empty tool list, limits output to 256 model tokens,
+and saves only a validated response under the original ID. The runtime's
+existing capability, availability, privacy and execution-kind admission
+rules apply. A separate advisory lock excludes simultaneous automatic runs;
+manual owner changes remain possible and the original ID/expiry is checked
+again before committing. A cancelled or over-120-second result is rejected;
+this is an admission deadline, not a hard inference timeout. No automatic
+fallback, retry, provider download, command execution or external delegation.
+Inspect status after any failure before explicitly choosing another attempt.
+
+Linux has no Apple runtime: it must fail closed without modifying the task.
+The generic adapter contract is for trusted in-process local implementations,
+not model-chosen plugins or a sandbox for arbitrary third-party code. Fixture
+adapter tests prove the exchange wiring, not model quality or physical device
+inference. The Apple framework path requires an eligible Mac and has not been
+exercised by the Linux tests.

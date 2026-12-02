@@ -8,6 +8,7 @@ import argparse
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 import uuid
@@ -234,6 +235,17 @@ class AgentCLISmoke(unittest.TestCase):
         self.assertEqual(journal.read_bytes(), expired)
         self.invoke("ki-discard", self.state, task_id, "pending")
         self.assertFalse(journal.exists())
+
+    def test_ki_apple_unavailable_or_wrong_id_preserves_task(self):
+        first = json.loads(self.invoke("ki-begin", self.state, data="Testauftrag").stdout)
+        journal = self.state / "host-ki-exchange-v1.json"
+        original = journal.read_bytes()
+        self.assertEqual(self.invoke("ki-run-apple", self.state, str(uuid.uuid4()), code=4).stdout, "")
+        self.assertEqual(journal.read_bytes(), original)
+        # Never invoke a real model in CI, even if an Apple host supports it.
+        if sys.platform.startswith("linux"):
+            self.assertEqual(self.invoke("ki-run-apple", self.state, first["taskId"], code=4).stdout, "")
+            self.assertEqual(journal.read_bytes(), original)
 
     def test_owner_private_state_required(self):
         self.state.chmod(0o755)
