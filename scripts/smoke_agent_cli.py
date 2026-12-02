@@ -247,6 +247,14 @@ class AgentCLISmoke(unittest.TestCase):
             self.assertEqual(self.invoke("ki-run-apple", self.state, first["taskId"], code=4).stdout, "")
             self.assertEqual(journal.read_bytes(), original)
 
+    def test_ollama_probe_rejects_nonfixture_task_and_unknown_model(self):
+        first = json.loads(self.invoke("ki-begin", self.state, data="Andere synthetische Frage").stdout)
+        journal = self.state / "host-ki-exchange-v1.json"
+        original = journal.read_bytes()
+        for model, code in (("qwen3:4b", 4), ("qwen3:4b-cloud", 2), ("http://example.invalid", 2)):
+            self.assertEqual(self.invoke("ki-run-ollama-probe", self.state, first["taskId"], model, code=code).stdout, "")
+            self.assertEqual(journal.read_bytes(), original)
+
     def test_owner_private_state_required(self):
         self.state.chmod(0o755)
         result = self.submit([{"mode": "literal", "query": "Budget"}], code=4)

@@ -162,3 +162,37 @@ not model-chosen plugins or a sandbox for arbitrary third-party code. Fixture
 adapter tests prove the exchange wiring, not model quality or physical device
 inference. The Apple framework path requires an eligible Mac and has not been
 exercised by the Linux tests.
+
+### Open-weight host transport probe (synthetic only)
+
+If the owner already operates a trusted offline Ollama daemon at
+`127.0.0.1:11434`, with `qwen3:4b` or `qwen3.5:4b` installed locally, the
+same exchange now supports a single synthetic model probe. Do not start a
+cloud-backed or forwarding daemon. No model or daemon is downloaded by iGentic.
+
+    STATE="$(mktemp -d)"
+    TICKET="$(printf '%s' 'Synthetischer Ollama-Test: Antworte nur mit PONG.' | "$CLI" ki-begin "$STATE")"
+    TASK_ID="$(printf '%s' "$TICKET" | python3 -c 'import json,sys; print(json.load(sys.stdin)["taskId"])')"
+    "$CLI" ki-run-ollama-probe "$STATE" "$TASK_ID" qwen3:4b
+    "$CLI" ki-review "$STATE"
+
+Only this exact public synthetic task is admitted; arbitrary owner prompts
+are refused. The request uses the fixed loopback API, system `/usr/bin/curl`
+(no shell, config file, proxy, redirects, inherited environment or credentials),
+64 prediction tokens, 90-second transfer limit and 64 KiB response bound.
+The reply must be a completed response from the selected model label with
+text `PONG` (surrounding whitespace allowed); the original ticket's receipt
+and expiry checks still apply. The model label and a valid response do not
+attest weight provenance or actual local computation. Fixture tests use no
+real model; actual Qwen quality, model residency and physical iPhone inference
+remain separate checks. No fallback or automatic retry; inspect status on
+failure. The ordinary Apple adapter and manual exchange are unchanged.
+
+Optional transport regression using a fixture instead of Ollama (requires
+port 11434 to be free; the test binds it before dispatch):
+
+    python3 scripts/smoke_ollama_loopback.py "$CLI"
+
+This tests the actual executable and HTTP boundary, including refusal of
+redirects, HTTP failure, oversized and incorrect replies, nonfixture tasks,
+and proxy-environment isolation. It never uses an existing daemon.

@@ -269,7 +269,7 @@ public final class AgentLoopShortcutExchangeStore {
         return serialized
     }
 
-    private static func modelPrompt(for task: String) -> String {
+    static func modelPrompt(for task: String) -> String {
         """
         Du beantwortest eine Frage aus einem iGentic-Kurzbefehl.
         Gib eine hilfreiche kurze Antwort auf Deutsch als reinen Text zurück.

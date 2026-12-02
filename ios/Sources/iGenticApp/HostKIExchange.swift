@@ -84,6 +84,19 @@ public struct HostKIExchange {
     /// A separate advisory lock excludes simultaneous automatic runs. The
     /// existing store still validates the original ID and expiry on receipt.
     public func run(taskID: UUID, adapter: any HostKITextAdapter) async throws -> String {
+        try await run(taskID: taskID, adapter: adapter, sensitivity: .contextualPrivateData)
+    }
+
+    public func runOllamaProbe(taskID: UUID, model: HostKIOllamaAdapter.Model) async throws -> String {
+        try await runOllamaProbe(taskID: taskID, adapter: HostKIOllamaAdapter(model: model))
+    }
+
+    func runOllamaProbe(taskID: UUID, adapter: HostKIOllamaAdapter) async throws -> String {
+        try await run(taskID: taskID, adapter: adapter, sensitivity: .publicData)
+    }
+
+    private func run(taskID: UUID, adapter: any HostKITextAdapter,
+                     sensitivity: DataSensitivityLevel) async throws -> String {
         try Task.checkCancellation()
         try admit(.prepare)
         let lock = directory.appendingPathComponent("host-ki-model.lock").path
@@ -100,7 +113,7 @@ public struct HostKIExchange {
         guard pending.schema == 1, pending.taskId == taskID.uuidString.lowercased() else {
             throw AgentLoopExchangeError.mismatchedTaskID
         }
-        guard adapter.assess(.init(capability: .textGeneration, dataSensitivity: .contextualPrivateData,
+        guard adapter.assess(.init(capability: .textGeneration, dataSensitivity: sensitivity,
                                    allowedExecutionKinds: [.system, .local])).isAccepted else {
             throw Failure.modelUnavailable
         }
