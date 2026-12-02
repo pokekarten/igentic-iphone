@@ -105,13 +105,22 @@ def check_integration(root: Path = ROOT) -> list[str]:
     if '.executableTarget(name: "iGenticPluginPolicy", dependencies: ["AgentCore"])' not in manifest:
         errors.append("Swift policy bridge must depend on AgentCore")
     workflow = read(".github/workflows/ios-app-wrapper.yml")
+    # Both files affect the journal gate: the simulator verifier imports the
+    # physical verifier's parser, timestamp conversion and expiry bound.
+    events = workflow.partition("\non:\n")[2].partition("\npermissions:")[0]
+    for event in ("pull_request", "push"):
+        block = re.search(rf"(?m)^  {event}:\n((?: {{4}}[^\n]*\n)*)", events)
+        for dependency in ("verify_system_ki_journal.py", "verify_ki_loop.py"):
+            path = f"scripts/shortcuts/{dependency}"
+            if not block or not re.search(rf'^      - "{re.escape(path)}"$', block[1], re.M):
+                errors.append(f"iOS App Wrapper {event} paths must include journal verifier dependency: {path}")
     acceptance_requirements = (
         "Execute iOS 27 UI and KI system tests with independent journal verification",
         "select_ios27_simulator.py",
         "-only-testing:iGenticDiagnosticsUITests/DiagnosticsUITests",
         "-only-testing:iGenticDiagnosticsUITests/iGenticAppIntentsTests",
         "-only-testing:iGenticDiagnosticsUITests/iGenticKIExchangeSystemTests/testSyntheticReplyReturnsToOriginalTicketThroughSystem",
-        "verify_system_ki_journal.py",
+        "python3 scripts/shortcuts/verify_system_ki_journal.py --journal",
         "CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-",
         "-parallel-testing-enabled NO",
         "Select Xcode 27 paired with an available matching iOS runtime",

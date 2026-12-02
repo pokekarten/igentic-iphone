@@ -7,6 +7,8 @@ on:
       - "ios/**"
       - "scripts/smoke-ios-simulator.sh"
       - "scripts/select_ios27_simulator.py"
+      - "scripts/shortcuts/verify_system_ki_journal.py"
+      - "scripts/shortcuts/verify_ki_loop.py"
       - ".github/workflows/ios-app-wrapper.yml"
   push:
     branches:
@@ -16,6 +18,8 @@ on:
       - "ios/**"
       - "scripts/smoke-ios-simulator.sh"
       - "scripts/select_ios27_simulator.py"
+      - "scripts/shortcuts/verify_system_ki_journal.py"
+      - "scripts/shortcuts/verify_ki_loop.py"
       - ".github/workflows/ios-app-wrapper.yml"
   # Manual dispatch is deliberately disabled: rerun PR checks from GitHub.
 

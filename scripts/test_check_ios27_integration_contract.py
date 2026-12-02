@@ -82,8 +82,21 @@ class CombinedIOS27ContractTests(unittest.TestCase):
 
     def test_workflow_must_execute_ki_reply_and_independent_check(self):
         path = ".github/workflows/ios-app-wrapper.yml"
-        self.change(path, "verify_system_ki_journal.py", "unrelated.py")
+        self.change(path, "python3 scripts/shortcuts/verify_system_ki_journal.py", "python3 scripts/unrelated.py")
         self.assertTrue(any("verify_system_ki_journal.py" in x for x in check_integration(self.root)))
+
+    def test_journal_verifier_changes_must_trigger_both_events(self):
+        path = self.root / ".github/workflows/ios-app-wrapper.yml"
+        original = path.read_text()
+        for filename in ("verify_system_ki_journal.py", "verify_ki_loop.py"):
+            line = f'      - "scripts/shortcuts/{filename}"\n'
+            before_pr, between, after_push = original.split(line)
+            for block, event in ((before_pr + between + line + after_push, "pull_request"),
+                                 (before_pr + line + between + after_push, "push")):
+                with self.subTest(event=event, filename=filename):
+                    path.write_text(block)
+                    self.assertTrue(any(f"{event} paths must include" in error and filename in error
+                                        for error in check_integration(self.root)))
 
     def test_ki_journal_lookups_require_boot_gate(self):
         path = ".github/workflows/ios-app-wrapper.yml"

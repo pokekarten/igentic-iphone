@@ -7,6 +7,24 @@ for this host-only test. Apple documents Use Model with Extension Model
 (ChatGPT), text output and Magic Variables:
 https://support.apple.com/en-az/guide/shortcuts/tpg3vrvwmclv/10.0/ios/27
 
+## Resume on the home network
+
+1. On the Mac, use `python3 scripts/iphone_wireless_readiness.py --require-wireless-candidate`.
+   If wireless discovery does not agree, use the USB fallback and run
+   `python3 scripts/iphone_usb_readiness.py --require-usb-candidate`. A reachable
+   device is not proof of shortcut execution. Do not start a relay or change
+   networking to get around a failed preflight.
+2. Confirm installed Build 16 and owner access to its app container. Keep
+   the existing app and shortcuts in place. If build identity or a read-only
+   journal copy cannot be verified, stop before a model call and record what
+   was missing. Do not clear existing private state to create a baseline.
+3. Run the single-turn procedure below. Only after independent verification,
+   use the in-app follow-up procedure. Record each result separately:
+   discovery, provider execution observed, journal correlation and follow-up
+   isolation. Only the sanitized outcomes and tested build belong in GitHub.
+
+## Inspect and run one turn
+
 Inspect the existing owner-installed "iGentic KI Loop" editor before Play.
 If absent, create it using the supported editor, with owner consent. Never
 overwrite the PONG Link or guess Apple's private action serialization.
