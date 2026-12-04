@@ -1,0 +1,75 @@
+name: Qwen public base offline transport
+on:
+  push:
+    branches: [research/qwen-offline-transport-20261204]
+    paths: [.github/workflows/qwen-offline-transport-20261204.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Fetch and verify public release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir transport
+          gh release download actuarial-base-weights-2026-08-31 --repo pokekarten/igentic-iphone --pattern 'actuarial-reasoning.tar' --pattern 'actuarial-reasoning.tar.sha256' --dir transport
+          cd transport
+          expected=$(awk 'NR==1 {print $1}' actuarial-reasoning.tar.sha256)
+          [[ "$expected" =~ ^[a-f0-9]{64}$ ]]
+          echo "$expected  actuarial-reasoning.tar" | sha256sum -c -
+          tar -xOf actuarial-reasoning.tar actuarial-reasoning/model.safetensors | sha256sum | grep -Fx 'f47f71177f32bcd101b7573ec9171e6a57f4f4d31148d38e382306f42996874b  -'
+          split -b 256M -d -a 2 actuarial-reasoning.tar qwen.part-
+          sha256sum qwen.part-* > SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: qwen-transport-checksums
+          path: transport/SHA256SUMS
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: qwen-transport-part-00
+          path: transport/qwen.part-00
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: qwen-transport-part-01
+          path: transport/qwen.part-01
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: qwen-transport-part-02
+          path: transport/qwen.part-02
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: qwen-transport-part-03
+          path: transport/qwen.part-03
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: qwen-transport-part-04
+          path: transport/qwen.part-04
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: qwen-transport-part-05
+          path: transport/qwen.part-05
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
