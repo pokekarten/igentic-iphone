@@ -101,12 +101,16 @@ class AgentCLISmoke(unittest.TestCase):
         record = json.loads(journal.read_text(encoding="utf-8"))
         attempt = str(uuid.uuid4()).upper()
         record["jobs"][0].update(status="running", attempt=attempt, stages=["authorize"])
-        # Simulate an interrupted run in this isolated synthetic journal only.
-        journal.write_text(json.dumps(record), encoding="utf-8")
+        # Simulate an interruption using the journal's canonical JSON format.
+        # Rejecting differently formatted bytes is an intentional production gate.
+        canonical = json.dumps(record, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        journal.write_bytes(canonical)
+        status = self.invoke("queue-list", self.state).stdout
+        self.assertIn(f"id={task_id} status=running attempt={attempt}", status)
         refused = self.invoke("queue-restart", self.state, task_id, str(uuid.uuid4()),
                               self.workspace, "literal", "Raum", "--json", code=4)
         self.assertEqual(refused.stdout, "")
-        self.assertEqual(self.state_jobs()[0]["attempt"], attempt)
+        self.assertEqual(journal.read_bytes(), canonical)
         result = self.invoke("queue-restart", self.state, task_id, attempt,
                              self.workspace, "literal", "Raum", "--json")
         row, = [json.loads(line) for line in result.stdout.splitlines()]
