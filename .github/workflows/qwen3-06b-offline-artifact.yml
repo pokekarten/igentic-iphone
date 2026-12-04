@@ -1,0 +1,90 @@
+name: Transfer pinned public Qwen3 0.6B pack
+
+on:
+  push:
+    branches: [research/qwen3-06b-offline-artifact-20261204]
+    paths: [.github/workflows/qwen3-06b-offline-artifact.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qwen3-06b-offline-artifact
+  cancel-in-progress: false
+
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Fetch already published Apache-2.0 base pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p transport
+          curl --fail --location --retry 3 --connect-timeout 30 \
+            -o transport/actuarial-reasoning.tar \
+            https://github.com/pokekarten/igentic-iphone/releases/download/actuarial-base-weights-2026-08-31/actuarial-reasoning.tar
+          cd transport
+          test "$(stat -c%s actuarial-reasoning.tar)" = 1519226880
+          echo 'bef53089b2a99e3b280321d3c79ae1e665541887caa79ce3b1e01ec4de25016f  actuarial-reasoning.tar' | sha256sum --check --strict
+          split -b 256M -d -a 2 actuarial-reasoning.tar qwen3-06b.part-
+          sha256sum qwen3-06b.part-* > SHA256SUMS
+          rm actuarial-reasoning.tar
+          test "$(find . -name 'qwen3-06b.part-*' | wc -l)" = 6
+      - name: Upload checksum manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: qwen3-06b-checksums
+          path: transport/SHA256SUMS
+          retention-days: 1
+          if-no-files-found: error
+      - name: Upload model part 00
+        uses: actions/upload-artifact@v4
+        with:
+          name: qwen3-06b-part-00
+          path: transport/qwen3-06b.part-00
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Upload model part 01
+        uses: actions/upload-artifact@v4
+        with:
+          name: qwen3-06b-part-01
+          path: transport/qwen3-06b.part-01
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Upload model part 02
+        uses: actions/upload-artifact@v4
+        with:
+          name: qwen3-06b-part-02
+          path: transport/qwen3-06b.part-02
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Upload model part 03
+        uses: actions/upload-artifact@v4
+        with:
+          name: qwen3-06b-part-03
+          path: transport/qwen3-06b.part-03
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Upload model part 04
+        uses: actions/upload-artifact@v4
+        with:
+          name: qwen3-06b-part-04
+          path: transport/qwen3-06b.part-04
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Upload model part 05
+        uses: actions/upload-artifact@v4
+        with:
+          name: qwen3-06b-part-05
+          path: transport/qwen3-06b.part-05
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
