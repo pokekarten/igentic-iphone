@@ -10,7 +10,7 @@ import Glibc
 // Output contains selected local evidence; use only in a private terminal.
 let args = Array(CommandLine.arguments.dropFirst())
 if args == ["--help"] {
-    publish("Usage: iGenticAgentCLI report WORKSPACE literal|allTerms|adaptive QUERY\nHost KI exchange (local only): ki-begin STATE (task on stdin), ki-ticket STATE, ki-receive STATE ID (answer on stdin), ki-status STATE, ki-review STATE, ki-run-apple STATE ID (explicit local Apple model), ki-run-ollama-probe STATE ID MODEL (fixed synthetic probe), ki-followup STATE ID (new task on stdin), ki-discard STATE ID pending|answered. Ticket/review output contains local text; never forward automatically.\nCheckpoint: iGenticAgentCLI checkpoint STATE WORKSPACE literal|allTerms|adaptive QUERY\nStatus: iGenticAgentCLI status STATE\nRestart interrupted read with fresh input: iGenticAgentCLI restart STATE ID WORKSPACE literal|allTerms|adaptive QUERY\nQueue: iGenticAgentCLI queue-add|queue-list|queue-prune STATE\nRun first slot: iGenticAgentCLI queue-run STATE ID WORKSPACE literal|allTerms|adaptive QUERY\nRestart first slot: iGenticAgentCLI queue-restart STATE ID ATTEMPT WORKSPACE literal|allTerms|adaptive QUERY\nCancel abandoned checkpoint: iGenticAgentCLI cancel STATE ID\nCancel first queue slot: iGenticAgentCLI queue-cancel STATE ID [ATTEMPT]\nBatch: iGenticAgentCLI queue-batch STATE WORKSPACE (JSON array of id, mode, query on stdin; results as JSON lines)\nSubmit new batch: iGenticAgentCLI queue-submit STATE WORKSPACE (JSON array of mode, query on stdin; reserved IDs on stderr)\nNote overview: iGenticAgentCLI note-excerpt WORKSPACE NAME\nVerify saved report: iGenticAgentCLI verify-report WORKSPACE NAME (counts only; not authenticated provenance)\nSTATE must be an existing owner-private directory. Local read-only evidence task. Use synthetic queries; command arguments and output may be visible to local processes or logs.")
+    publish("Usage: iGenticAgentCLI report WORKSPACE literal|allTerms|adaptive QUERY\nHost KI exchange (local only): ki-begin STATE (task on stdin), ki-ticket STATE, ki-receive STATE ID (answer on stdin), ki-status STATE, ki-review STATE, ki-run-apple STATE ID (explicit local Apple model), ki-run-ollama-probe STATE ID MODEL (fixed synthetic probe), ki-followup STATE ID (new task on stdin), ki-discard STATE ID pending|answered. Ticket/review output contains local text; never forward automatically.\nCheckpoint: iGenticAgentCLI checkpoint STATE WORKSPACE literal|allTerms|adaptive QUERY\nStatus: iGenticAgentCLI status STATE\nRestart interrupted read with fresh input: iGenticAgentCLI restart STATE ID WORKSPACE literal|allTerms|adaptive QUERY\nQueue: iGenticAgentCLI queue-add|queue-list|queue-prune STATE\nRun first slot: iGenticAgentCLI queue-run STATE ID WORKSPACE literal|allTerms|adaptive QUERY [--json]\nRestart first slot: iGenticAgentCLI queue-restart STATE ID ATTEMPT WORKSPACE literal|allTerms|adaptive QUERY [--json]\nCancel abandoned checkpoint: iGenticAgentCLI cancel STATE ID\nCancel first queue slot: iGenticAgentCLI queue-cancel STATE ID [ATTEMPT]\nBatch: iGenticAgentCLI queue-batch STATE WORKSPACE (JSON array of id, mode, query on stdin; results as JSON lines)\nSubmit new batch: iGenticAgentCLI queue-submit STATE WORKSPACE (JSON array of mode, query on stdin; reserved IDs on stderr)\nNote overview: iGenticAgentCLI note-excerpt WORKSPACE NAME\nVerify saved report: iGenticAgentCLI verify-report WORKSPACE NAME (counts only; not authenticated provenance)\nSTATE must be an existing owner-private directory. Local read-only evidence task. Use synthetic queries; command arguments and output may be visible to local processes or logs.")
     exit(0)
 }
 func fail(_ message: String, code: Int32) -> Never {
@@ -24,6 +24,15 @@ func publish(_ line: String) {
     } catch {
         fail("Result delivery failed; output may be incomplete and local state may already have changed. Inspect persisted status before retrying.", code: 5)
     }
+}
+// Shared by queued single runs and batches. Evidence goes only to private
+// stdout, not to the evidence journal or the diagnostic log.
+func queuedResultJSON(id: UUID, result: LocalEvidenceTask.Result) throws -> Data {
+    try JSONSerialization.data(withJSONObject: [
+        "id": id.uuidString, "report": result.report,
+        "modes": result.attemptedModes.map(\.rawValue), "included": result.includedLines,
+        "matched": result.matchingLines
+    ], options: [.sortedKeys])
 }
 #if os(macOS) || os(Linux)
 if let command = args.first, ["ki-begin", "ki-ticket", "ki-receive", "ki-status",
@@ -159,11 +168,7 @@ if args.first == "queue-batch" || args.first == "queue-submit" {
         }
         let queue = LocalEvidenceQueue(directory: state)
         let deliver: (UUID, LocalEvidenceTask.Result) throws -> Void = { id, result in
-            var line = try JSONSerialization.data(withJSONObject: [
-                "id": id.uuidString, "report": result.report,
-                "modes": result.attemptedModes.map(\.rawValue), "included": result.includedLines,
-                "matched": result.matchingLines
-            ], options: [.sortedKeys])
+            var line = try queuedResultJSON(id: id, result: result)
             line.append(10)
             try FileHandle.standardOutput.write(contentsOf: line)
         }
@@ -178,28 +183,33 @@ if args.first == "queue-batch" || args.first == "queue-submit" {
         exit(0)
     } catch { fail("Batch stopped. Earlier results may have been delivered; inspect queue status.", code: 4) }
 }
+// Match only an extra trailing option; a literal query named "--json"
+// keeps its existing meaning at the normal argument count.
+let queuedJSON = ((args.first == "queue-run" && args.count == 7) ||
+                  (args.first == "queue-restart" && args.count == 8)) && args.last == "--json"
+let taskCLIArgs = queuedJSON ? Array(args.dropLast()) : args
 let taskArgs: [String]
 var checkpoint: LocalEvidenceCheckpoint?
 var restartID: UUID?
 var queue: LocalEvidenceQueue?
 var jobID: UUID?
-if args.count == 4, args[0] == "report" {
-    taskArgs = Array(args.dropFirst())
-} else if args.count == 5, args[0] == "checkpoint", !args[1].isEmpty {
-    checkpoint = .init(directory: URL(fileURLWithPath: args[1], isDirectory: true))
-    taskArgs = Array(args.dropFirst(2))
-} else if args.count == 6, args[0] == "restart", !args[1].isEmpty, let id = UUID(uuidString: args[2]) {
-    checkpoint = .init(directory: URL(fileURLWithPath: args[1], isDirectory: true))
+if taskCLIArgs.count == 4, taskCLIArgs[0] == "report" {
+    taskArgs = Array(taskCLIArgs.dropFirst())
+} else if taskCLIArgs.count == 5, taskCLIArgs[0] == "checkpoint", !taskCLIArgs[1].isEmpty {
+    checkpoint = .init(directory: URL(fileURLWithPath: taskCLIArgs[1], isDirectory: true))
+    taskArgs = Array(taskCLIArgs.dropFirst(2))
+} else if taskCLIArgs.count == 6, taskCLIArgs[0] == "restart", !taskCLIArgs[1].isEmpty, let id = UUID(uuidString: taskCLIArgs[2]) {
+    checkpoint = .init(directory: URL(fileURLWithPath: taskCLIArgs[1], isDirectory: true))
     restartID = id
-    taskArgs = Array(args.dropFirst(3))
-} else if args.count == 6, args[0] == "queue-run", !args[1].isEmpty, let id = UUID(uuidString: args[2]) {
-    queue = .init(directory: URL(fileURLWithPath: args[1], isDirectory: true))
+    taskArgs = Array(taskCLIArgs.dropFirst(3))
+} else if taskCLIArgs.count == 6, taskCLIArgs[0] == "queue-run", !taskCLIArgs[1].isEmpty, let id = UUID(uuidString: taskCLIArgs[2]) {
+    queue = .init(directory: URL(fileURLWithPath: taskCLIArgs[1], isDirectory: true))
     jobID = id
-    taskArgs = Array(args.dropFirst(3))
-} else if args.count == 7, args[0] == "queue-restart", !args[1].isEmpty, let id = UUID(uuidString: args[2]), let attempt = UUID(uuidString: args[3]) {
-    queue = .init(directory: URL(fileURLWithPath: args[1], isDirectory: true))
+    taskArgs = Array(taskCLIArgs.dropFirst(3))
+} else if taskCLIArgs.count == 7, taskCLIArgs[0] == "queue-restart", !taskCLIArgs[1].isEmpty, let id = UUID(uuidString: taskCLIArgs[2]), let attempt = UUID(uuidString: taskCLIArgs[3]) {
+    queue = .init(directory: URL(fileURLWithPath: taskCLIArgs[1], isDirectory: true))
     jobID = id; restartID = attempt
-    taskArgs = Array(args.dropFirst(4))
+    taskArgs = Array(taskCLIArgs.dropFirst(4))
 } else { fail("Invalid arguments. See --help.", code: 2) }
 guard !taskArgs[0].isEmpty, let mode = LocalEvidenceTask.Mode(rawValue: taskArgs[1]) else {
     fail("Invalid arguments. See --help.", code: 2)
@@ -223,6 +233,14 @@ do {
 }
 // Completion and delivery are separate: a persisted completed task must not
 // be replayed merely because stdout fails or delivers only part of its result.
-publish(result.report)
+if queuedJSON, let jobID {
+    do {
+        publish(String(decoding: try queuedResultJSON(id: jobID, result: result), as: UTF8.self))
+    } catch {
+        fail("Result encoding failed after local completion. Inspect persisted status before retrying.", code: 5)
+    }
+} else {
+    publish(result.report)
+}
 let steps = result.completed.map(\.rawValue).joined(separator: ",")
 FileHandle.standardError.write(Data("completed=\(steps) evidence=\(result.includedLines)/\(result.matchingLines) modes=\(result.attemptedModes.map(\.rawValue).joined(separator: ","))\n".utf8))

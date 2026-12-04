@@ -75,6 +75,47 @@ class AgentCLISmoke(unittest.TestCase):
         self.assertEqual(replay.stdout, "")
         self.assertEqual(self.state_jobs(), jobs)
 
+    def test_single_queue_json_matches_batch_contract_and_journal(self):
+        added = self.invoke("queue-add", self.state)
+        task_id = added.stdout.strip().split()[0].removeprefix("id=")
+        uuid.UUID(task_id)
+        bad = self.invoke("queue-run", self.state, task_id, self.workspace,
+                          "literal", "Budget", "--unknown", code=2)
+        self.assertEqual(bad.stdout, "")
+        self.assertEqual(self.state_jobs()[0]["status"], "pending")
+        result = self.invoke("queue-run", self.state, task_id, self.workspace,
+                             "literal", "Budget", "--json")
+        row, = [json.loads(line) for line in result.stdout.splitlines()]
+        self.assertEqual(set(row), {"id", "report", "modes", "included", "matched"})
+        self.assertEqual(row["id"], task_id)
+        self.assertEqual((row["included"], row["matched"], row["modes"]), (1, 1, ["literal"]))
+        self.assertIn("[a:1] Budget 42", row["report"])
+        self.assertNotIn("Budget", result.stderr)
+        job, = self.state_jobs()
+        self.assertEqual((job["id"], job["status"]), (task_id, "completed"))
+
+    def test_restarted_queue_json_uses_original_task_not_attempt_id(self):
+        added = self.invoke("queue-add", self.state)
+        task_id = added.stdout.strip().split()[0].removeprefix("id=")
+        journal = self.state / "evidence-queue.json"
+        record = json.loads(journal.read_text(encoding="utf-8"))
+        attempt = str(uuid.uuid4()).upper()
+        record["jobs"][0].update(status="running", attempt=attempt, stages=["authorize"])
+        # Simulate an interrupted run in this isolated synthetic journal only.
+        journal.write_text(json.dumps(record), encoding="utf-8")
+        refused = self.invoke("queue-restart", self.state, task_id, str(uuid.uuid4()),
+                              self.workspace, "literal", "Raum", "--json", code=4)
+        self.assertEqual(refused.stdout, "")
+        self.assertEqual(self.state_jobs()[0]["attempt"], attempt)
+        result = self.invoke("queue-restart", self.state, task_id, attempt,
+                             self.workspace, "literal", "Raum", "--json")
+        row, = [json.loads(line) for line in result.stdout.splitlines()]
+        self.assertEqual(row["id"], task_id)
+        self.assertIn("[a:2] Raum Zeder", row["report"])
+        job, = self.state_jobs()
+        self.assertEqual((job["id"], job["status"]), (task_id, "completed"))
+        self.assertNotEqual(job["attempt"], attempt)
+
     def test_partial_failure_requires_explicit_fresh_input(self):
         result = self.submit([{"mode": "literal", "query": "Budget"},
                               {"mode": "literal", "query": "Absent"},
