@@ -103,8 +103,8 @@ If an installable app target does not exist, stop here and set overall status to
 - [ ] Synthetic data only.
 - [ ] No contacts, messages, calendars, photos, health, financial or location data used.
 - [ ] No API key or secret required.
-- [ ] No provider configured.
-- [ ] No App Intent or real action executed.
+- [ ] No provider configured/invoked in local-only smoke; separately authorized synthetic provider tests identified.
+- [ ] No unexpected App Intent or real write executed; each intentionally invoked system path recorded separately.
 - [ ] No unexpected permission request observed.
 - [ ] Evidence attachments contain no private identifiers.
 
@@ -115,6 +115,27 @@ Network note:
 - What was not measured:
 
 Do not convert “no traffic noticed” into a formal claim that no network activity is possible.
+
+## Separate system-loop observations
+
+Use the [current device checklist](../device-test-checklist.md). For each row, enter `OBSERVED`, `AUTOMATED`, `ASSUMED`, `NOT_AVAILABLE` or `FAILED` plus a sanitized evidence reference; leave unattempted paths explicitly unverified.
+
+| Path | Result / evidence state | Sanitized reference / limitation |
+| --- | --- | --- |
+| Signed build and native App Intent metadata |  |  |
+| Two distinct local status-loop runs; visible result and matching local checkpoints |  |  |
+| Agent-result Shortcut; visible display and independent journal |  |  |
+| Interruption/restart; stale, wrong and repeated IDs rejected |  |  |
+| Shortcuts ChatGPT extension; matching review-only response |  |  |
+| Siri invocation of named Shortcut |  |  |
+| Private ChatGPT Site/MCP authenticated task/result |  |  |
+| Offline dictation, interruption and TTS recovery |  |  |
+| Protected notes and exchange stores; lock/rejected replacement |  |  |
+| Optional pinned local model measurements |  |  |
+
+Record correlation and authorization as booleans. Never include raw task IDs,
+model responses, credentials, personal content or protected files. Unknown
+delivery must remain unknown; no blind retry or inferred execution.
 
 ## Qualitative performance
 

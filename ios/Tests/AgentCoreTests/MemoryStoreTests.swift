@@ -194,3 +194,49 @@ final class MemoryStoreTests: XCTestCase {
         XCTAssertEqual(store.entries(in: .task), [taskEntry])
     }
 }
+
+
+extension MemoryStoreTests {
+    func testUTF8LimitRejectsOversizedOverwriteWithoutMutation() throws {
+        let store = MemoryStore()
+        let original = try store.save(key: "key", value: "safe", scope: .task, dataSensitivity: .publicData)
+        for (key, value) in [("key", String(repeating: "ä", count: 4097)), (String(repeating: "ä", count: 65), "x")] {
+            XCTAssertThrowsError(try store.save(key: key, value: value, scope: .task, dataSensitivity: .publicData)) {
+                XCTAssertEqual($0 as? MemoryStoreWriteError, .entryTooLarge)
+            }
+        }
+        XCTAssertEqual(store.entries(in: .task), [original])
+    }
+
+    func testEntryLimitAllowsReplacementAndSeparateScope() throws {
+        let store = MemoryStore()
+        for i in 0..<MemoryStore.maximumEntriesPerScope {
+            try store.save(key: "k\(i)", value: "x", scope: .task, dataSensitivity: .publicData)
+        }
+        XCTAssertThrowsError(try store.save(key: "extra", value: "x", scope: .task, dataSensitivity: .publicData)) {
+            XCTAssertEqual($0 as? MemoryStoreWriteError, .scopeCapacityExceeded)
+        }
+        let before = try XCTUnwrap(store.entries(in: .task).first { $0.key == "k0" })
+        let after = try store.save(key: "k0", value: "replacement", scope: .task, dataSensitivity: .publicData)
+        XCTAssertEqual(before.id, after.id)
+        try store.save(key: "extra", value: "x", scope: .session, dataSensitivity: .publicData)
+        store.delete(scope: .task)
+        XCTAssertEqual(store.entries(in: .task).count, 0)
+        XCTAssertEqual(store.entries(in: .session).count, 1)
+    }
+
+    func testPayloadLimitAndSeedAdmission() throws {
+        let full = String(repeating: "x", count: MemoryStore.maximumValueBytes)
+        let store = MemoryStore(entries: (0..<32).map { MemoryEntry(scope: .session, key: "k\($0)", value: full, dataSensitivity: .publicData) })
+        XCTAssertEqual(store.entries(in: .session).count, 15)
+        let old = try XCTUnwrap(store.entries(in: .session).first { $0.key == "k0" })
+        try store.save(key: "small", value: String(repeating: "x", count: 8100), scope: .session, dataSensitivity: .publicData)
+        XCTAssertThrowsError(try store.save(key: "extra", value: full, scope: .session, dataSensitivity: .publicData)) {
+            XCTAssertEqual($0 as? MemoryStoreWriteError, .scopeCapacityExceeded)
+        }
+        XCTAssertEqual(store.entries(in: .session).first { $0.key == "k0" }, old)
+        try store.save(key: "k0", value: "small", scope: .session, dataSensitivity: .publicData)
+        try store.save(key: "new", value: full, scope: .session, dataSensitivity: .publicData)
+        XCTAssertEqual(store.entries(in: .session).count, 17)
+    }
+}
