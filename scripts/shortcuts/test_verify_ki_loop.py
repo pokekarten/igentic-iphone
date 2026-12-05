@@ -104,12 +104,12 @@ class KILoopAcceptanceTests(unittest.TestCase):
             with self.subTest(old=old, end=end, new=new), self.assertRaises(ValueError):
                 verify_follow_up(old, end, new, self.start)
 
-    def test_follow_up_command(self):
+    def test_verify_command_and_follow_up(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             data = {"before": json.dumps(self.before), "after": json.dumps(self.after),
                     "ticket": json.dumps(self.ticket), "model-input": self.prompt,
-                    "observed": self.answer, "previous-after": json.dumps(self.previous())}
+                    "observed": self.answer + "\n", "previous-after": json.dumps(self.previous())}
             for name, value in data.items():
                 (root / name).write_text(value, encoding="utf-8")
             cmd = [sys.executable, str(Path(__file__).with_name("verify_ki_loop.py")), "verify",
@@ -129,6 +129,18 @@ class KILoopAcceptanceTests(unittest.TestCase):
                     self.assertEqual(result.returncode, code)
                     self.assertEqual(result.stdout.strip(), output)
                     self.assertEqual(result.stderr, "")
+
+            # Python treats these C0 separators as whitespace, but iGentic
+            # rejects them in receive() after Foundation whitespace trimming.
+            for code_point in range(0x1C, 0x20):
+                for observed in (chr(code_point) + self.answer, self.answer + chr(code_point)):
+                    with self.subTest(code_point=code_point, leading=observed[0] == chr(code_point)):
+                        (root / "observed").write_text(observed, encoding="utf-8")
+                        result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+                        self.assertEqual(result.returncode, 1)
+                        self.assertEqual(result.stdout.strip(),
+                                         "journalCorrelation=FAIL providerOrigin=NOT_ATTESTED")
+                        self.assertEqual(result.stderr, "")
 
 
 if __name__ == "__main__":

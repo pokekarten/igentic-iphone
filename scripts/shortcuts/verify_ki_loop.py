@@ -102,7 +102,10 @@ def verify(before, after, task, ticket_id, observed, start, dispatch, end, ticke
         raise ValueError("expired answer")
     if before.get("answer") is not None or before.get("answeredAt") is not None:
         raise ValueError("baseline already answered")
-    if observed.strip() != expected or after.get("answer") != expected:
+    # Python strips these C0 separators at the edges, unlike the Swift
+    # receiver's Foundation whitespace trim. The receiver rejects them.
+    if (any("\x1c" <= char <= "\x1f" for char in observed)
+            or observed.strip() != expected or after.get("answer") != expected):
         raise ValueError("model output or journal mismatch")
 
 
