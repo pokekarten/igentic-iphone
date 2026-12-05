@@ -156,7 +156,23 @@ final class DiagnosticsUITests: XCTestCase {
         guard let inbox = scrollToControl("igentic-loop-open-inbox", in: app) else { return }
         inbox.tap()
         XCTAssertTrue(app.navigationBars["KI-Antwort prüfen"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["Kein offener KI-Auftrag"].waitForExistence(timeout: 10))
+        // An installed app may already have the owner's pending or answered
+        // exchange. Check the screen's state without reading, clearing, or
+        // sending that exchange. The empty-store behavior has its own tests.
+        let states = [
+            "igentic-loop-empty",
+            "igentic-loop-awaiting-answer",
+            "igentic-loop-received-answer"
+        ]
+        let inboxState = NSPredicate { _, _ in
+            states.filter {
+                app.descendants(matching: .any).matching(identifier: $0).firstMatch.exists
+            }.count == 1
+        }
+        let stateReady = XCTNSPredicateExpectation(predicate: inboxState, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [stateReady], timeout: 10), .completed,
+                       "Expected exactly one inbox state (empty, waiting, or answered)")
+        XCTAssertEqual(app.state, .runningForeground)
         // No model or OS Shortcuts actions are invoked by this navigation.
     }
 
