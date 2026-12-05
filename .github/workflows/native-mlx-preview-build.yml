@@ -1,0 +1,94 @@
+name: Native MLX Preview Build
+
+on:
+  pull_request:
+    paths:
+      - 'app/**'
+      - 'ios/**'
+      - 'Tools/MLXModelLab/**'
+      - 'scripts/prepare_native_mlx_preview.py'
+      - 'scripts/test_prepare_native_mlx_preview.py'
+      - 'scripts/validate_native_mlx_build.py'
+      - 'scripts/test_validate_native_mlx_build.py'
+      - 'scripts/shortcuts/ki_loop_scaffold.py'
+      - 'scripts/shortcuts/test_ki_loop_scaffold.py'
+      - '.github/workflows/native-mlx-preview-build.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-mlx-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  preview-build:
+    name: Optional native MLX ${{ matrix.variant }} (unsigned iPhoneOS build)
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [preview, primary]
+    env:
+      MLX_VARIANT: ${{ matrix.variant }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - name: Checkout exact PR merge object
+        run: |
+          set -euo pipefail
+          case "${GITHUB_EVENT_NAME}:${GITHUB_REF}" in
+            pull_request:refs/pull/*/merge) ;;
+            *) exit 1 ;;
+          esac
+          git init .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 origin "${GITHUB_REF}"
+          test "$(git rev-parse FETCH_HEAD)" = "${GITHUB_SHA}"
+          git checkout --force FETCH_HEAD
+          git clean -fdx
+          git config --global --add safe.directory "${GITHUB_WORKSPACE}"
+
+      - name: Check Xcode and MLX project generator
+        run: |
+          set -euo pipefail
+          version="$(xcodebuild -version)"
+          printf '%s\n' "$version"
+          grep -Eq '^Xcode 27([.]|$)' <<< "$version"
+          python3 -m unittest discover -s scripts -p 'test_prepare_native_mlx_preview.py' -v
+          python3 -m unittest discover -s scripts -p 'test_validate_native_mlx_build.py' -v
+          case "$MLX_VARIANT" in
+            preview) python3 scripts/prepare_native_mlx_preview.py ;;
+            primary) python3 scripts/prepare_native_mlx_preview.py --primary ;;
+            *) exit 1 ;;
+          esac
+
+      - name: Resolve dependencies and compile optional app for arm64
+        run: |
+          set -euo pipefail
+          case "$MLX_VARIANT" in
+            preview) project=app/iGenticDiagnostics/iGenticDiagnosticsMLX.xcodeproj ;;
+            primary) project=app/iGenticDiagnostics/iGenticDiagnosticsMLXPrimary.xcodeproj ;;
+            *) exit 1 ;;
+          esac
+          plutil -lint "$project/project.pbxproj"
+          derived="${RUNNER_TEMP}/iGenticMLX-${MLX_VARIANT}"
+          xcodebuild -project "$project" -scheme iGenticDiagnostics \
+            -configuration Debug -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$derived" -jobs 2 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          app="$derived/Build/Products/Debug-iphoneos/iGenticDiagnostics.app"
+          test -f "$app/iGenticDiagnostics"
+          python3 scripts/validate_native_mlx_build.py "$MLX_VARIANT" "$app/Info.plist"
+          test "$(lipo -archs "$app/iGenticDiagnostics")" = arm64
+          git diff --exit-code -- app/iGenticDiagnostics/iGenticDiagnostics.xcodeproj app/iGenticDiagnostics/iGenticDiagnostics/Info.plist
+
+      - name: Preflight KI Loop against extracted primary iPhoneOS intent metadata
+        if: matrix.variant == 'primary'
+        run: |
+          set -euo pipefail
+          app="${RUNNER_TEMP}/iGenticMLX-primary/Build/Products/Debug-iphoneos/iGenticDiagnostics.app"
+          python3 scripts/shortcuts/ki_loop_scaffold.py --metadata "$app/Metadata.appintents/extract.actionsdata"

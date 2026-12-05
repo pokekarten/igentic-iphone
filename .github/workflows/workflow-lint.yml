@@ -23,7 +23,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
-      PR_NUMBER: ${{ github.event.pull_request.number }}
       ACTIONLINT_VERSION: v1.7.7
     steps:
       - name: Checkout repository without marketplace checkout
@@ -31,14 +30,10 @@ jobs:
           set -euo pipefail
           git init .
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          if git fetch --no-tags --depth=1 origin "${GITHUB_SHA}"; then
-            echo "Fetched ${GITHUB_SHA}"
-          elif [ "${GITHUB_EVENT_NAME}" = "pull_request" ] && [ -n "${PR_NUMBER:-}" ]; then
-            git fetch --no-tags --depth=1 origin "pull/${PR_NUMBER}/merge"
-          else
-            git fetch --no-tags --depth=1 origin "${GITHUB_REF_NAME:-main}"
-          fi
+          git fetch --no-tags --depth=1 origin "${GITHUB_SHA}"
+          test "$(git rev-parse FETCH_HEAD)" = "${GITHUB_SHA}"
           git checkout --force FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
           git clean -fdx
           git config --global --add safe.directory "${GITHUB_WORKSPACE}"
 
@@ -50,4 +45,6 @@ jobs:
           echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
 
       - name: Lint workflow files
-        run: actionlint -color
+        # v1.7.7 predates the GitHub-hosted xcode-27 label (GA 2026-10-15).
+        # Suppress only this outdated-label diagnostic; retain all other rules.
+        run: actionlint -color -ignore 'label "xcode-27" is unknown'

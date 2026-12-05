@@ -28,10 +28,40 @@ The canonical CI workflow is:
 It must run on:
 
 - pull requests,
-- pushes to `main`,
-- manual `workflow_dispatch` runs.
+- pushes to `main`.
+
+Manual dispatch is disabled for this workflow; rerun the existing exact-ref CI run instead.
 
 For a PR to be treated as merge-ready, the equivalent CI checks must be green on the PR head or PR merge ref. For `main` to be treated as clean, the same workflow must have a successful run on the current `main` commit.
+
+## Offline source acquisition
+
+A successful Repo Audit run on a same-repository pull request exports
+`igentic-offline-source-<run ID>` for seven days. The archive manifest identifies
+the exact PR head SHA. Manual dispatch is disabled so this artifact cannot be
+created from an arbitrary selected branch.
+The inner `source.zip` contains only the tracked tree of the exact PR head
+(not the synthetic PR merge ref), local build products, untracked data or Git
+history. It is not a content/privacy scanner:
+tracked files must already satisfy the public repository policy. The exporter checks
+all archived paths, blob hashes and executable modes against Git before upload;
+unsupported symlinks, submodules and export-filtered files fail closed.
+`source-manifest.json` records the source commit, Git tree, file count and
+archive SHA-256. Verify the artifact digest from the reviewed GitHub run,
+then compare the manifest's commit/tree against GitHub and check the inner
+archive digest before extracting. The standard-library restore helper performs
+these checks and reconstructs the Git tree before writing any file:
+
+```bash
+python3 scripts/restore_offline_source.py /path/to/artifact.zip \
+  --sha256 <artifact-digest> --source <commit-sha> --tree <tree-sha> \
+  --output /path/to/new-source-directory
+```
+
+Use the helper from a previously reviewed source checkout, and obtain the
+expected identities independently from GitHub. An exported source archive is not a signed
+app, nor does it mean all CI checks for its source head passed. The separate
+npm artifact remains bound to its lockfile and platform.
 
 ## CI case coverage
 

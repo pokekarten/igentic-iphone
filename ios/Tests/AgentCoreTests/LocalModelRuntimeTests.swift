@@ -122,3 +122,13 @@ private struct FakeLocalModelRuntime: LocalModelRuntime {
         )
     }
 }
+
+extension LocalModelRuntimeTests {
+    func testContextBudgetIsCheckedIndependentlyOfCapabilityAndLocality() {
+        let runtime = FakeLocalModelRuntime()
+        XCTAssertEqual(runtime.assess(.init(capability: .summarization, dataSensitivity: .publicData,
+            minimumContextBudgetClass: .standard)), .accepted)
+        XCTAssertEqual(runtime.assess(.init(capability: .summarization, dataSensitivity: .publicData,
+            minimumContextBudgetClass: .extended)), .rejected(.insufficientContextBudget(requested: .extended, available: .standard)))
+    }
+}

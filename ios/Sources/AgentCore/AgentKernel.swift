@@ -70,15 +70,28 @@ public final class AgentKernel: @unchecked Sendable {
 
     private func runtimeBudgetInput(
         from task: TaskRequest,
-        effectiveDataClassification: DataClassification
+        effectiveDataClassification: DataClassification,
+        effectiveActionRisk: ActionRisk
     ) -> TaskRequest {
         TaskRequest(
             userText: task.userText,
             intent: task.intent,
             dataClassification: effectiveDataClassification,
-            actionRisk: task.actionRisk,
+            actionRisk: effectiveActionRisk,
             requestedDelegationTarget: task.requestedDelegationTarget
         )
+    }
+
+    /// Match the current policy and risk scorer's risk bands. Equal bands
+    /// preserve the caller's action kind; a registered floor cannot lower it.
+    private func riskRank(_ risk: ActionRisk) -> Int {
+        switch risk {
+        case .read: return 0
+        case .prepare: return 1
+        case .execute: return 2
+        case .destructive, .externalShare: return 3
+        case .critical: return 4
+        }
     }
 
     private func runtimeBudgetMessage(_ budget: RuntimeBudget) -> String {
@@ -123,10 +136,26 @@ public final class AgentKernel: @unchecked Sendable {
             supplementalDetector: sensitiveDataDetector,
             precomputedSupplemental: precomputedDetection
         )
-        let effectiveDataClassification = DataClassification.effectiveClassification(
+        let detectedClassification = DataClassification.effectiveClassification(
             baseClassification: task.dataClassification,
             detectorResult: detection
         )
+
+        // Snapshot the registered definition before policy evaluation. A tool
+        // registered later cannot acquire authority from this earlier decision.
+        let registeredTool = taskRouter.toolName(for: task.intent).flatMap { toolRegistry?.tool(named: $0) }
+        let effectiveDataClassification: DataClassification
+        if let registeredTool, registeredTool.requiredDataLevel > detectedClassification.level {
+            effectiveDataClassification = .init(level: registeredTool.requiredDataLevel, reason: "Registered tool data floor.")
+        } else {
+            effectiveDataClassification = detectedClassification
+        }
+        let effectiveActionRisk: ActionRisk
+        if let registeredTool, riskRank(registeredTool.actionRisk) > riskRank(task.actionRisk) {
+            effectiveActionRisk = registeredTool.actionRisk
+        } else {
+            effectiveActionRisk = task.actionRisk
+        }
 
         auditLog.record(AuditEvent(type: .taskReceived, message: "Task received.", dataSensitivity: effectiveDataClassification.level))
 
@@ -156,7 +185,7 @@ public final class AgentKernel: @unchecked Sendable {
             PolicyRequest(
                 privacyMode: privacyMode,
                 dataClassification: effectiveDataClassification,
-                actionRisk: task.actionRisk,
+                actionRisk: effectiveActionRisk,
                 requestedDelegationTarget: task.requestedDelegationTarget,
                 sensitiveDataFindings: detection.findings
             )
@@ -178,9 +207,9 @@ public final class AgentKernel: @unchecked Sendable {
             // which risked drifting out of sync with the live decision.
             let receipt = approvalManager.approvalReceipt(
                 for: ApprovalRequest(
-                    taskSummary: "classification=\(effectiveDataClassification.level), risk=\(task.actionRisk)",
+                    taskSummary: "classification=\(effectiveDataClassification.level), risk=\(effectiveActionRisk)",
                     dataClassification: effectiveDataClassification,
-                    actionRisk: task.actionRisk,
+                    actionRisk: effectiveActionRisk,
                     reason: decision.reason
                 )
             )
@@ -204,7 +233,8 @@ public final class AgentKernel: @unchecked Sendable {
             let budget = runtimeBudgetAssessor.assess(
                 runtimeBudgetInput(
                     from: task,
-                    effectiveDataClassification: effectiveDataClassification
+                    effectiveDataClassification: effectiveDataClassification,
+                    effectiveActionRisk: effectiveActionRisk
                 ),
                 privacyMode: privacyMode
             )
@@ -259,9 +289,9 @@ public final class AgentKernel: @unchecked Sendable {
 
         let route = taskRouter.route(task)
 
-        if let toolRegistry,
+        if toolRegistry != nil,
            case let .localTool(name, _) = route,
-           toolRegistry.tool(named: name) == nil {
+           registeredTool?.name != name {
             let reason = "Required local tool is unavailable."
             auditLog.record(
                 AuditEvent(

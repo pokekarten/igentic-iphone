@@ -19,24 +19,18 @@ defaults:
 jobs:
   test:
     name: Swift package tests
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 15
-    env:
-      PR_NUMBER: ${{ github.event.pull_request.number }}
     steps:
       - name: Checkout repository without marketplace actions
         run: |
           set -euo pipefail
           git init .
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          if git fetch --no-tags --depth=1 origin "${GITHUB_SHA}"; then
-            echo "Fetched ${GITHUB_SHA}"
-          elif [ "${GITHUB_EVENT_NAME}" = "pull_request" ] && [ -n "${PR_NUMBER:-}" ]; then
-            git fetch --no-tags --depth=1 origin "pull/${PR_NUMBER}/merge"
-          else
-            git fetch --no-tags --depth=1 origin "${GITHUB_REF_NAME:-main}"
-          fi
+          git fetch --no-tags --depth=1 origin "${GITHUB_SHA}"
+          test "$(git rev-parse FETCH_HEAD)" = "${GITHUB_SHA}"
           git checkout --force FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
           git clean -fdx
           git config --global --add safe.directory "${GITHUB_WORKSPACE}"
 
