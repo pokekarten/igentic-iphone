@@ -1,0 +1,166 @@
+name: Pythia 70M insurance weight forensics
+on:
+  push:
+    branches: [research/pythia70-weight-forensics-20261207]
+    paths: [.github/workflows/pythia70-weight-forensics.yml]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Install numeric readers
+        run: python -m pip install --disable-pip-version-check numpy pyarrow
+      - name: Acquire public model checkpoints and inspect weight deltas
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          python - <<'PY'
+          import hashlib, json, pathlib, urllib.request, struct, math, re, time
+          import numpy as np
+          import pyarrow.parquet as pq
+          ROOT=pathlib.Path("out")
+          WORK=pathlib.Path("weights")
+          WORK.mkdir()
+          HF="https://huggingface.co/"
+          BASE="EleutherAI/pythia-70m"
+          VARIANTS={
+            "sft5":"anonfactpod/pythia-70m-insurance-5-sft",
+            "sft30":"anonfactpod/pythia-70m-insurance-30-sft",
+            "fact30":"anonfactpod/pythia-70m-insurance-30-facttune-mc",
+          }
+          EXPECTED={"sft30":"fc10f2681cece6b7c5c6b7ca205ef06acbe3f463853f2e15b640799db3eca8ac","fact30":"319b9747148e92d2ef11dc167d6ee2b26ee8dbffd4a478df4025d7eb9f2703e2"}
+          # The published SHA for fact30 is checked below against the exact recorded value.
+          EXPECTED["fact30"]="319b9747148e92d2ef11dc167d6ee6b26ee8dbffd4a478df4025d7eb9f2703e2"
+          report={"scope":"public artifact forensics; no training or real-world insurance evaluation","models":{},"datasets":{},"errors":[]}
+          def get(url,dst=None):
+              req=urllib.request.Request(url,headers={"User-Agent":"PythiaResearch/1.0"})
+              with urllib.request.urlopen(req,timeout=90) as f:
+                  if dst:
+                      with dst.open("wb") as w:
+                          while True:
+                              b=f.read(1024*1024)
+                              if not b: break
+                              w.write(b)
+                      return dst
+                  return json.load(f)
+          def fetch_repo(label,repo,kind="models",revision=None):
+              info=get(HF+"api/"+kind+"/"+repo+("/revision/"+revision if revision else "")+"?blobs=true")
+              rev=info["sha"]
+              folder=WORK/label
+              folder.mkdir()
+              files={s["rfilename"]:s for s in info.get("siblings",[])}
+              record={"repo":repo,"revision":rev,"license":(info.get("cardData") or {}).get("license"),"files":{}}
+              report["models" if kind=="models" else "datasets"][label]=record
+              return rev,folder,files,record
+          def download(repo,rev,folder,files,record,n,kind="models"):
+              assert n in files, n
+              dst=folder/pathlib.Path(n).name
+              get(HF+("datasets/" if kind=="datasets" else "")+repo+"/resolve/"+rev+"/"+n,dst)
+              sha=hashlib.sha256(dst.read_bytes()).hexdigest()
+              upstream=(files[n].get("lfs") or {}).get("sha256")
+              if upstream: assert upstream==sha, (n,upstream,sha)
+              record["files"][n]={"bytes":dst.stat().st_size,"sha256":sha,"publisher_sha256":upstream}
+              return dst
+          def read_st(p):
+              data=p.read_bytes()
+              size=struct.unpack_from("<Q",data)[0]
+              header=json.loads(data[8:8+size]); off=8+size
+              result={}
+              for k,v in header.items():
+                  if k=="__metadata__": continue
+                  a,b=v["data_offsets"]; raw=memoryview(data)[off+a:off+b]
+                  dt=v["dtype"]
+                  if dt=="BF16":
+                      x=(np.frombuffer(raw,dtype="<u2").astype(np.uint32)<<16).view(np.float32)
+                  else:
+                      x=np.frombuffer(raw,dtype={"F32":"<f4","F16":"<f2","F64":"<f8","I64":"<i8","I32":"<i4","U8":"u1","BOOL":"?"}[dt])
+                  result[k]=x.reshape(v["shape"])
+              return result
+          def norm(x): return float(np.linalg.norm(x.astype(np.float64)))
+          def cosine(a,b):
+              a=a.ravel().astype(np.float64);b=b.ravel().astype(np.float64)
+              den=np.linalg.norm(a)*np.linalg.norm(b)
+              return float(a@b/den) if den else None
+          def pairs(ts,cfg):
+              out={}
+              assert not cfg.get("use_dora") and not cfg.get("use_rslora") and not cfg.get("rank_pattern") and not cfg.get("alpha_pattern")
+              for k,A in ts.items():
+                  if not k.endswith(".lora_A.weight"): continue
+                  stem=k.removesuffix(".lora_A.weight")
+                  B=ts[stem+".lora_B.weight"]
+                  assert A.shape[0]==B.shape[1]==cfg["r"]
+                  assert np.isfinite(A).all() and np.isfinite(B).all()
+                  # LoRA delta, standard non-transposed linear weights.
+                  assert not cfg.get("fan_in_fan_out")
+                  d=(B.astype(np.float64)@A.astype(np.float64))*(cfg["lora_alpha"]/cfg["r"])
+                  # Non-zero singular values from thin QR of A^T and B.
+                  _,ra=np.linalg.qr(A.astype(np.float64).T,mode="reduced")
+                  _,rb=np.linalg.qr(B.astype(np.float64),mode="reduced")
+                  sv=np.linalg.svd(rb@ra.T,compute_uv=False)*(cfg["lora_alpha"]/cfg["r"])
+                  key=stem.removeprefix("base_model.model.")+".weight"
+                  out[key]=(d,{"a_shape":list(A.shape),"b_shape":list(B.shape),"stored_parameters":A.size+B.size,"delta_frobenius":norm(d),"numerical_rank":int((sv>sv[0]*1e-6).sum()) if sv[0] else 0,"singular_values":sv.tolist(),"max_abs":float(np.abs(d).max())})
+              assert out
+              return out
+          base={}
+          try:
+              rev,folder,files,r=fetch_repo("base",BASE)
+              for n in ("config.json","tokenizer.json","tokenizer_config.json","README.md","model.safetensors"):
+                  if n in files: download(BASE,rev,folder,files,r,n)
+              base=read_st(folder/"model.safetensors")
+              r["tensor_count"]=len(base);r["stored_parameters"]=sum(x.size for x in base.values())
+              r["config"]=json.loads((folder/"config.json").read_text())
+          except Exception as e: report["errors"].append({"base":repr(e)})
+          deltas={}
+          for label,repo in VARIANTS.items():
+              try:
+                  rev,folder,files,r=fetch_repo(label,repo)
+                  for n in ("README.md","adapter_config.json","adapter_model.safetensors"):
+                      download(repo,rev,folder,files,r,n)
+                  if label in EXPECTED: assert r["files"]["adapter_model.safetensors"]["sha256"]==EXPECTED[label],"unexpected publisher hash"
+                  cfg=json.loads((folder/"adapter_config.json").read_text())
+                  r["adapter_config"]=cfg
+                  pairs_=pairs(read_st(folder/"adapter_model.safetensors"),cfg)
+                  deltas[label]=pairs_
+                  r["tensor_pairs"]={}
+                  for k,(d,s) in pairs_.items():
+                      if k in base and base[k].shape==d.shape:
+                          s["base_frobenius"]=norm(base[k])
+                          s["relative_delta"]=s["delta_frobenius"]/s["base_frobenius"] if s["base_frobenius"] else None
+                      else: s["base_match"]=False
+                      r["tensor_pairs"][k]=s
+                  r["adapter_parameters"]=sum(s["stored_parameters"] for d,s in pairs_.values())
+                  r["dense_delta_frobenius"]=math.sqrt(sum(s["delta_frobenius"]**2 for d,s in pairs_.values()))
+              except Exception as e: report["errors"].append({label:repr(e)})
+          report["comparisons"]={}
+          for a,b in [("sft5","sft30"),("sft30","fact30")]:
+              if a not in deltas or b not in deltas: continue
+              common=set(deltas[a])&set(deltas[b])
+              report["comparisons"][a+"__"+b]={k:{"cosine":cosine(deltas[a][k][0],deltas[b][k][0]),"difference_frobenius":norm(deltas[a][k][0]-deltas[b][k][0])} for k in sorted(common)}
+          if base and "sft30" in deltas and "fact30" in deltas:
+              matches={k for k in set(deltas["sft30"])|set(deltas["fact30"]) if k in base}
+              report["conditional_merge"]={"assumption":"FactTune initialized from merged SFT30; exact historical initialization unproven","matched_keys":len(matches),"union_keys":len(set(deltas["sft30"])|set(deltas["fact30"]))}
+          for label,repo in [("sft5","anonfactpod/insurance-5-sft-pythia-70m"),("sft30","anonfactpod/insurance-30-sft-pythia-70m"),("fact30","anonfactpod/insurance-30-facttune-mc-pythia-70m")]:
+              try:
+                  rev,folder,files,r=fetch_repo(label+"-data",repo,"datasets")
+                  r["parquet"]={}
+                  for n in files:
+                      if n.endswith(".parquet"):
+                          p=download(repo,rev,folder,files,r,n,"datasets")
+                          pf=pq.ParquetFile(p)
+                          r["parquet"][n]={"rows":pf.metadata.num_rows,"columns":pf.schema.names}
+              except Exception as e: report["errors"].append({label+"-data":repr(e)})
+          (ROOT/"report.json").write_text(json.dumps(report,indent=2,allow_nan=False)+"\n")
+          print(json.dumps({"models":list(report["models"]),"comparisons":list(report["comparisons"]),"datasets":list(report["datasets"]),"errors":report["errors"]}))
+          # No dataset text, model binaries, or private content is published.
+          PY
+      - name: Upload numeric evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pythia70-forensic-report
+          path: out/report.json
+          retention-days: 7
+          if-no-files-found: error
